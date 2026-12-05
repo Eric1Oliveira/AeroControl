@@ -89,7 +89,8 @@
     situacao: ['situacao'], controladoem: ['refMapa'], obs: ['obs'], principal: ['principal'] };
   const ROTULO_ITEM = { nome: 'Nomenclatura', pn: 'P/N', ns: 'N/S', mapa: 'Mapa', secao: 'Seção', grupo: 'Grupo', tlvData: 'TLV data', tlvHoras: 'TLV horas',
     tboData: 'TBO data', tboHoras: 'TBO horas', validade: 'Validade', efetuadoData: 'Efetuado data', efetuadoTsn: 'Efetuado TSN', tsnBase: 'TSN componente',
-    tsoNovo: 'TSO novo', situacao: 'Situação', refMapa: 'Controlado em', obs: 'OBS', principal: 'Principal' };
+    tsoNovo: 'TSO novo', situacao: 'Situação', refMapa: 'Controlado em', obs: 'OBS', principal: 'Principal',
+    tboCiclos: 'TBO ciclos', efetuadoCiclos: 'Efetuado ciclos', base: 'Contador', extra: 'Referências' };
   const CONHECIDOS = new Set(CAMPOS.map(c => c[0]));
   const campoDe = titulo => { const k = chave(titulo); const c = APELIDOS[k] || k; return CONHECIDOS.has(c) ? c : ''; };
 
@@ -221,6 +222,7 @@
   function igual(x, y) {
     if (vazio(x) && vazio(y)) return true;
     if (typeof x === 'number' && typeof y === 'number') return Math.abs(x - y) < 0.05;
+    if ((x && typeof x === 'object') || (y && typeof y === 'object')) return JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
     return String(x ?? '').trim() === String(y ?? '').trim();
   }
   function conferir(entrada, existentes) {

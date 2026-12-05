@@ -7,18 +7,29 @@
   const { esc, ic } = U;
   let atual = null; // { a, s, itens, ctx, aba }
 
-  const NOMES_TIPO = { celula: 'Célula', motor: 'Motor', helice: 'Hélice' };
+  const NOMES_TIPO = { celula: 'Célula', motor: 'Motor', helice: 'Hélice', ad: 'ADs & DAs' };
   const dataItem = (iso, mes) => iso ? R.fmtData(iso, mes) : '';
+  const tem = v => v !== null && v !== undefined && v !== '';
 
-  /* texto dos limites: "TBO 2000 h · 12 anos" */
-  function limites(it, curto) {
+  /* texto dos limites: "TBO 2000 h · 12 anos" (ciclos e contador do motor quando houver) */
+  function limites(it, curto, a) {
     const L = [];
-    const parte = (h, d) => [h !== null && h !== undefined && h !== '' ? `${R.fmtH(h)} h` : '', d ? R.intervaloTxt(R.lerIntervalo(d), curto) : ''].filter(Boolean).join(' · ');
-    const tbo = parte(it.tboHoras, it.tboData), tlv = parte(it.tlvHoras, it.tlvData);
+    const parte = (h, c, d) => [tem(h) ? `${R.fmtH(h)} h` : '', tem(c) ? `${R.fmtInt(Number(c))} ciclos` : '', d ? R.intervaloTxt(R.lerIntervalo(d), curto) : ''].filter(Boolean).join(' · ');
+    const tbo = parte(it.tboHoras, it.tboCiclos, it.tboData), tlv = parte(it.tlvHoras, null, it.tlvData);
     if (tbo) L.push(`<span class="t"><abbr title="Tempo entre revisões / intervalo de inspeção (TBO)">TBO</abbr>${tbo}</span>`);
     if (tlv) L.push(`<span class="t"><abbr title="Tempo limite de vida (TLV)">TLV</abbr>${tlv}</span>`);
     if (it.validade) L.push(`<span class="t"><abbr title="Data de validade fixa">VAL</abbr>validade</span>`);
+    const base = a && R.nomeBase(a, it.base);
+    if (base && (tem(it.tboHoras) || tem(it.tboCiclos))) L.push(`<span class="t base-cont">conta no ${esc(base)}</span>`);
     return L.join('') || '<span class="t">—</span>';
+  }
+  /* "TSN 8.114,2" para a célula; "Motor LH · TSN 1.189,5" quando o item conta pelo motor */
+  const rotTsn = (a, it, v) => `${R.nomeBase(a, it.base) ? esc(R.nomeBase(a, it.base)) + ' · ' : ''}TSN ${R.fmtH(v)}`;
+  const rotCsn = (a, it, v) => `${R.nomeBase(a, it.base) ? esc(R.nomeBase(a, it.base)) + ' · ' : ''}CSN ${R.fmtInt(Number(v))}`;
+  /* linha de referências abaixo do nome: ATA / manual, P/N, N/S */
+  function refs(it) {
+    const ref = it.extra && it.extra.ref;
+    return [ref ? `<span class="ref-ata">${esc(ref)}</span>` : '', it.pn ? `<span>P/N ${esc(it.pn)}</span>` : '', it.ns ? `<span>N/S ${esc(it.ns)}</span>` : ''].join('');
   }
 
   function nomeMapa(a, tipoOuId) {
@@ -30,17 +41,17 @@
   function linha(it, r, a) {
     if (it.situacao === 'nota') return `<tr class="nota"><td colspan="6">${esc(it.nome)}</td></tr>`;
     const sit = r.situacao;
-    const pnns = [it.pn ? `<span>P/N ${esc(it.pn)}</span>` : '', it.ns ? `<span>N/S ${esc(it.ns)}</span>` : ''].join('');
+    const pnns = refs(it);
     const controlado = ['vencido', 'atencao', 'ok', 'semregistro'].includes(sit);
     const motivo = !controlado && it.obs ? `<div class="motivo">${esc(it.obs)}</div>` : '';
     const nome = `<td class="c-nome"><button type="button" class="nome-item" data-acao="abrirItem" data-id="${it.id}">${esc(it.nome)}</button>${pnns ? `<div class="pnns">${pnns}</div>` : ''}${motivo}</td>`;
-    const lim = `<td class="c-lim" data-rot="Limite">${limites(it, true)}</td>`;
+    const lim = `<td class="c-lim" data-rot="Limite">${limites(it, true, a)}</td>`;
     let meio;
     if (controlado) {
-      const efe = it.efetuadoData || (it.efetuadoTsn !== null && it.efetuadoTsn !== undefined)
-        ? `<span class="l1">${dataItem(it.efetuadoData, it.efetuadoMes) || '—'}</span>${it.efetuadoTsn !== null && it.efetuadoTsn !== undefined ? `<span class="l2">TSN ${R.fmtH(it.efetuadoTsn)}</span>` : ''}` : '—';
+      const efe = it.efetuadoData || tem(it.efetuadoTsn) || tem(it.efetuadoCiclos)
+        ? `<span class="l1">${dataItem(it.efetuadoData, it.efetuadoMes) || '—'}</span>${tem(it.efetuadoTsn) ? `<span class="l2">${rotTsn(a, it, it.efetuadoTsn)}</span>` : ''}${tem(it.efetuadoCiclos) ? `<span class="l2">${rotCsn(a, it, it.efetuadoCiclos)}</span>` : ''}` : '—';
       const venc = sit === 'semregistro' ? '—'
-        : `${r.vencData ? `<span class="l1 ${r.rege === 'data' ? 'rege' + (r.diasRest < 0 ? ' v' : '') : ''}">${dataItem(r.vencData, it.validade ? it.validadeMes : (it.efetuadoMes))}</span>` : ''}${r.vencTsn !== null ? `<span class="l2 ${r.rege === 'horas' ? 'rege' + (r.horasRest < 0 ? ' v' : '') : ''}">TSN ${R.fmtH(r.vencTsn)}</span>` : ''}`;
+        : `${r.vencData ? `<span class="l1 ${r.rege === 'data' ? 'rege' + (r.diasRest < 0 ? ' v' : '') : ''}">${dataItem(r.vencData, it.validade ? it.validadeMes : (it.efetuadoMes))}</span>` : ''}${r.vencTsn !== null ? `<span class="l2 ${r.rege === 'horas' ? 'rege' + (r.horasRest < 0 ? ' v' : '') : ''}">${rotTsn(a, it, r.vencTsn)}</span>` : ''}${r.vencCiclos !== null ? `<span class="l2 ${r.rege === 'ciclos' ? 'rege' + (r.ciclosRest < 0 ? ' v' : '') : ''}">${rotCsn(a, it, r.vencCiclos)}</span>` : ''}`;
       const disp = sit === 'semregistro'
         ? `<button type="button" class="link" data-acao="cumprimento" data-id="${it.id}">Registrar o primeiro cumprimento</button>`
         : U.medidor(r);
@@ -73,7 +84,7 @@
       if (it.situacao === 'nota') { vis.push({ it, r, nota: true }); continue; }
       if (r.situacao === 'na') cont.na++;
       const naOculto = r.situacao === 'na' && !f.mostrarNA;
-      const casaBusca = !termos.length || termos.every(t => `${it.nome} ${it.pn} ${it.ns} ${it.obs} ${it.grupo}`.toLowerCase().includes(t));
+      const casaBusca = !termos.length || termos.every(t => `${it.nome} ${it.pn} ${it.ns} ${it.obs} ${it.grupo} ${it.extra ? Object.values(it.extra).filter(v => typeof v === 'string').join(' ') : ''}`.toLowerCase().includes(t));
       if (!naOculto && casaBusca) { cont.todos++; if (cont[r.situacao] !== undefined) cont[r.situacao]++; }
       if (naOculto || !casaBusca) continue;
       if (f.sit !== 'todos' && r.situacao !== f.sit) continue;
@@ -128,17 +139,27 @@
       <span class="ft-num${mudou ? ' mudou' : ''}">${R.fmtH(a.tsn)}<small>h</small></span>
       <span class="ft-leg">TSO ${a.tso !== null && a.tso !== undefined ? R.fmtH(a.tso) : 'N/A'}${a.ciclos ? ` · ${a.ciclos} ciclos` : ''} · ${R.fmtH(s.util.porDia * 30.4375)} h/mês</span>
       <span class="ft-info${parado ? ' alerta' : ''}">${parado ? `Horas sem lançar há ${s.diasSemHoras} dias` : `Horas lançadas em ${R.fmtData(a.posicaoData)}`}</span></div>`;
-    const grandes = a.mapas.filter(m => m.tipo !== 'celula').map(m => {
+    const comps = a.mapas.filter(m => m.tipo === 'motor' || m.tipo === 'helice');
+    const barra = r => {
+      if (!r || !['vencido', 'atencao', 'ok'].includes(r.situacao)) return '';
+      const f = Math.min(r.fracH ?? 1, r.fracD ?? 1, r.fracC ?? 1);
+      const rest = [r.horasRest !== null ? `${R.fmtH(r.horasRest)} h` : '', r.ciclosRest !== null ? `${R.fmtInt(r.ciclosRest)} c` : '', r.diasRest !== null ? R.prazoHumano(r.diasRest) : ''].filter(Boolean).join(' · ');
+      return `<div class="ft-tbo"><div class="ft-tbo-rot"><span>Até a revisão geral</span><b class="t-${r.situacao}">${rest}</b></div><span class="ft-barra m-${r.situacao}"><i style="--f:${f.toFixed(3)}"></i></span></div>`;
+    };
+    const grandes = comps.map(m => {
       const p = atual.itens.find(i => i.mapa === m.id && i.principal);
-      const r = p ? s.calc.get(p.id) : null;
       let tempos = '', tbo = '';
-      if (r) {
+      if (p) {                                   // MICCA: os tempos vêm do item principal (Motor, Hélice)
+        const r = s.calc.get(p.id);
         tempos = `<span class="ft-tempos"><span>TSN <b>${r.tsnComp === 'IGN' ? 'IGN' : R.fmtH(r.tsnComp) || 'N/A'}</b></span><span>TSO <b>${r.tso === 'NOVO' ? 'NOVO' : R.fmtH(r.tso) || 'N/A'}</b></span></span>`;
-        if (['vencido', 'atencao', 'ok'].includes(r.situacao)) {
-          const f = Math.min(r.fracH ?? 1, r.fracD ?? 1);
-          const rest = [r.horasRest !== null ? `${R.fmtH(r.horasRest)} h` : '', r.diasRest !== null ? R.prazoHumano(r.diasRest) : ''].filter(Boolean).join(' · ');
-          tbo = `<div class="ft-tbo"><div class="ft-tbo-rot"><span>Até a revisão geral</span><b class="t-${r.situacao}">${rest}</b></div><span class="ft-barra m-${r.situacao}"><i style="--f:${f.toFixed(3)}"></i></span></div>`;
-        }
+        tbo = barra(r);
+      } else {                                   // CTM: os tempos ficam na aeronave e andam com a célula
+        const c = R.componente(a, m) || {};
+        const t = (rot, v, h) => v !== null && v !== undefined ? `<span>${rot} <b>${h ? R.fmtH(v) : R.fmtInt(v)}</b></span>` : '';
+        tempos = `<span class="ft-tempos">${t('TSN', c.tsn, true)}${t('CSN', c.csn)}${t('TSO', c.tso, true)}${t('CSO', c.cso)}</span>`;
+        if (!/<b>/.test(tempos)) tempos = '<span class="ft-tempos"><span>Tempos não informados</span></span>';
+        const rev = atual.itens.find(i => i.mapa === m.id && i.situacao === 'controlado' && /revis[aã]o geral|overhaul|\(tbo/i.test(i.nome) && s.calc.get(i.id)?.situacao !== 'semregistro');
+        tbo = rev ? barra(s.calc.get(rev.id)) : '';
       }
       return `<div class="ft-col"><span class="ft-rot">${esc(m.nome)}${m.fabricante ? ' · ' + esc(m.fabricante) : ''}</span>
         <span class="ft-mod">${esc(m.modelo || '—')}</span><span class="ft-sn">S/N ${esc(m.sn || '—')}</span>${tempos}${tbo}</div>`;
@@ -150,7 +171,22 @@
         <li><span class="ponto p-vencido"></span>${s.cont.vencido} ${s.cont.vencido === 1 ? 'vencido' : 'vencidos'}</li>
         <li><span class="ponto p-atencao"></span>${s.cont.atencao} em atenção</li>
         <li><span class="ponto p-semregistro"></span>${s.cont.semregistro} sem lançamento</li></ul></div></div>`;
-    return `<section class="ficha-tecnica sobreposto" aria-label="Dados técnicos da aeronave">${cel}${grandes}${saude}</section>`;
+    return `<section class="ficha-tecnica sobreposto nao-imprimir${comps.length > 2 ? ' bimotor' : ''}" aria-label="Dados técnicos da aeronave">${cel}${grandes}${saude}</section>`;
+  }
+
+  /* ---------- aba Programa: tabelas de consulta que vieram da planilha (fases, corrosão, RAB…) ---------- */
+  function programa(a) {
+    const tabs = a.tabelas || [];
+    const tabela = b => `<div class="prog-tab-caixa"><table class="prog-tab">
+      <thead><tr>${b.colunas.map(c => `<th scope="col">${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${b.linhas.map(l => `<tr>${l.map((c, j) => j === 0 ? `<th scope="row">${esc(c)}</th>` : `<td${/^(x|—|-|n\/a)/i.test(c) && c.length < 14 ? ' class="prog-x"' : ''}>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    return `<div class="prog-barra nao-imprimir"><p>Tabelas da planilha CTM, só para consulta — os vencimentos ficam nas abas dos mapas.</p>
+        <button type="button" class="botao" data-acao="imprimirPrograma">${ic('imprimir')}Imprimir</button></div>
+      <div class="prog-doc"><div class="prog-doc-cab"><b>${esc(a.matricula)}</b> · ${esc(a.modelo)} · S/N ${esc(a.sn)}</div>
+      ${tabs.map(t => `<section class="prog-sec">
+        <div class="bloco-tit"><h2>${esc(t.titulo)}</h2></div>${t.sub ? `<p class="prog-sub">${esc(t.sub)}</p>` : ''}
+        ${t.blocos.map(b => `${b.titulo ? `<h3 class="prog-bloco">${esc(b.titulo)}</h3>` : ''}${tabela(b)}`).join('')}
+      </section>`).join('')}</div>`;
   }
 
   /* ---------- histórico ---------- */
@@ -163,7 +199,7 @@
     const cumHtml = cums.map(c => {
       const podeDesfazer = !ultimosPorItem.has(c.itemId); ultimosPorItem.add(c.itemId);
       return `<li><span class="h-data">${R.fmtData(c.data) || '—'}</span>
-        <span><b>${esc(nomeItem(c.itemId))}</b><br><span class="h-det">${c.tsn !== null && c.tsn !== undefined ? `TSN ${R.fmtH(c.tsn)} · ` : ''}${c.troca ? `troca: N/S ${esc(c.troca.nsAntes || '—')} → ${esc(c.troca.nsDepois || '—')} · ` : ''}${esc(c.obs || 'sem referência')}</span></span>
+        <span><b>${esc(nomeItem(c.itemId))}</b><br><span class="h-det">${c.tsn !== null && c.tsn !== undefined ? `TSN ${R.fmtH(c.tsn)} · ` : ''}${tem(c.ciclos) ? `CSN ${R.fmtInt(Number(c.ciclos))} · ` : ''}${c.troca ? `troca: N/S ${esc(c.troca.nsAntes || '—')} → ${esc(c.troca.nsDepois || '—')} · ` : ''}${esc(c.obs || 'sem referência')}</span></span>
         ${podeDesfazer ? `<button type="button" class="botao pequeno sutil" data-acao="desfazerCumprimento" data-id="${c.id}" title="Desfazer este registro">${ic('desfazer')}<span class="so-leitor">Desfazer</span></button>` : '<span></span>'}</li>`;
     }).join('');
     const lanHtml = lans.map(l => `<li><span class="h-data">${R.fmtData(l.data)}</span>
@@ -184,7 +220,8 @@
     const itens = await D.itens.daAeronave(id);
     const lans = await D.lancamentos.todos();
     const s = R.resumoAeronave(a, itens, ctx, lans);
-    const abaOk = aba === 'historico' || a.mapas.some(m => m.id === aba) ? aba : a.mapas[0].id;
+    const temProg = !!(a.tabelas && a.tabelas.length);
+    const abaOk = aba === 'historico' || (aba === 'programa' && temProg) || a.mapas.some(m => m.id === aba) ? aba : a.mapas[0].id;
     if (!atual || atual.a.id !== id || atual.aba !== abaOk) AC.estado.filtro = Object.assign({ sit: 'todos', busca: '' }, { mostrarNA: AC.estado.filtro.mostrarNA });
     atual = { a, s, itens, ctx, aba: abaOk };
 
@@ -196,10 +233,12 @@
       const venc = doMapa.filter(i => s.calc.get(i.id)?.situacao === 'vencido').length;
       const ctrl = doMapa.filter(i => ['vencido', 'atencao', 'ok', 'semregistro'].includes(s.calc.get(i.id)?.situacao)).length;
       return `<a href="#/aeronave/${a.id}/${m.id}"${abaOk === m.id ? ' aria-current="page"' : ''}>${esc(m.nome)}<span class="cont">${ctrl}</span>${venc ? `<span class="cont-venc" title="${venc} vencido(s)">${venc}</span>` : ''}</a>`;
-    }).join('') + `<a href="#/aeronave/${a.id}/historico"${abaOk === 'historico' ? ' aria-current="page"' : ''}>${ic('historico')}Histórico</a>`;
+    }).join('') + (temProg ? `<a href="#/aeronave/${a.id}/programa"${abaOk === 'programa' ? ' aria-current="page"' : ''}>Programa</a>` : '')
+      + `<a href="#/aeronave/${a.id}/historico"${abaOk === 'historico' ? ' aria-current="page"' : ''}>${ic('historico')}Histórico</a>`;
 
     let corpo;
     if (abaOk === 'historico') corpo = await historico(a);
+    else if (abaOk === 'programa') corpo = programa(a);
     else {
       const { html, cont } = corpoTabela();
       corpo = `
@@ -235,7 +274,7 @@
       })}
       <div class="pagina">
         ${fichaTecnica(a, s, mudou)}
-        <nav class="abas" aria-label="Mapas da aeronave">${abas}</nav>
+        <nav class="abas nao-imprimir" aria-label="Mapas da aeronave">${abas}</nav>
         ${corpo}
       </div>`;
     return {
@@ -265,41 +304,56 @@
     const cap = t => t ? t.charAt(0) + t.slice(1).toLowerCase() : '';
     const local = [a.matricula, mapa?.nome, cap(it.secao), it.grupo].filter(Boolean).map(esc).join(' · ');
     const sit = r.situacao;
+    const x = it.extra || {};
 
     let frase = '';
+    const doQue = R.nomeBase(a, it.base) ? `do ${esc(R.nomeBase(a, it.base))}` : 'de célula';
     if (sit === 'vencido') {
-      const porData = r.diasRest !== null && r.diasRest < 0, porHoras = r.horasRest !== null && r.horasRest < 0;
-      frase = `<b>Vencido</b>${porData ? ` por data em <b>${R.fmtData(r.vencData)}</b> (${R.prazoHumano(r.diasRest)})` : ''}${porData && porHoras ? ' e' : ''}${porHoras ? ` por horas com <b>${R.fmtH(r.vencTsn)} h</b> (${R.fmtH(-r.horasRest)} h além do limite)` : ''}.`;
+      const v = [];
+      if (r.diasRest !== null && r.diasRest < 0) v.push(`por data em <b>${R.fmtData(r.vencData)}</b> (${R.prazoHumano(r.diasRest)})`);
+      if (r.horasRest !== null && r.horasRest < 0) v.push(`por horas com <b>${R.fmtH(r.vencTsn)} h</b> ${doQue} (${R.fmtH(-r.horasRest)} h além do limite)`);
+      if (r.ciclosRest !== null && r.ciclosRest < 0) v.push(`por ciclos com <b>${R.fmtInt(r.vencCiclos)} ciclos</b> ${doQue} (${R.fmtInt(-r.ciclosRest)} além do limite)`);
+      frase = `<b>Vencido</b> ${v.join(' e ')}.`;
     } else if (sit === 'ok' || sit === 'atencao') {
-      const outro = r.rege === 'data' && r.vencTsn !== null ? ` ou com ${R.fmtH(r.vencTsn)} h` : r.rege === 'horas' && r.vencData ? ` ou em ${R.fmtData(r.vencData)}` : '';
-      const principal = r.rege === 'horas' ? `com <b>${R.fmtH(r.vencTsn)} h</b> de célula — faltam <b>${R.fmtH(r.horasRest)} h</b>` : `em <b>${R.fmtData(r.vencData)}</b> — faltam <b>${R.prazoHumano(r.diasRest)}</b>`;
-      frase = `Vence ${principal}${outro ? `${outro}, o que ocorrer primeiro` : ''}.`;
-      if (r.horasRest !== null && util.porDia > 0 && r.previsao) frase += ` Na utilização média de ${R.fmtH(util.porDia * 30.4375)} h/mês, a previsão é <b>${R.fmtData(r.previsao)}</b>.`;
+      const txt = {
+        data: [`em <b>${R.fmtData(r.vencData)}</b> — faltam <b>${R.prazoHumano(r.diasRest)}</b>`, `em ${R.fmtData(r.vencData)}`],
+        horas: [`com <b>${R.fmtH(r.vencTsn)} h</b> ${doQue} — faltam <b>${R.fmtH(r.horasRest)} h</b>`, `com ${R.fmtH(r.vencTsn)} h`],
+        ciclos: [`com <b>${R.fmtInt(r.vencCiclos)} ciclos</b> ${doQue} — faltam <b>${R.fmtInt(r.ciclosRest)} ciclos</b>`, `com ${R.fmtInt(r.vencCiclos)} ciclos`]
+      };
+      const tem = { data: !!r.vencData, horas: r.vencTsn !== null, ciclos: r.vencCiclos !== null };
+      const outros = Object.keys(txt).filter(k => k !== r.rege && tem[k]).map(k => txt[k][1]);
+      frase = `Vence ${txt[r.rege][0]}${outros.length ? ` ou ${outros.join(' ou ')}, o que ocorrer primeiro` : ''}.`;
+      if ((r.horasRest !== null || r.ciclosRest !== null) && util.porDia > 0 && r.previsao) frase += ` Na utilização média de ${R.fmtH(util.porDia * 30.4375)} h/mês, a previsão é <b>${R.fmtData(r.previsao)}</b>.`;
     } else if (sit === 'semregistro') frase = 'Ainda não há data de cumprimento. Registre o primeiro cumprimento para o sistema calcular o vencimento.';
     else if (sit === 'outro') frase = `Este item é controlado em outro lugar: <b>${esc(it.obs || nomeMapa(a, it.refMapa))}</b>.`;
     else if (sit === 'na') frase = `Não aplicável: <b>${esc(it.obs || 'sem motivo informado')}</b>.`;
     else if (sit === 'oc') frase = `Sob condição (O/C): não tem limite fixo de horas ou data.${it.obs ? ` <b>${esc(it.obs)}</b>` : ''}`;
-    else if (sit === 'pendente') frase = `Documento em regularização${it.obs ? ` junto a <b>${esc(it.obs)}</b>` : ''}.`;
+    else if (sit === 'pendente') frase = it.extra && it.extra.cumprimento ? `${esc(it.extra.cumprimento)}: a confirmar.${it.obs ? ` <b>${esc(it.obs)}</b>` : ''}` : `Documento em regularização${it.obs ? ` junto a <b>${esc(it.obs)}</b>` : ''}.`;
     else frase = esc(it.nome);
 
     const linhaFicha = (rot, val, txt) => val ? `<dt>${rot}</dt><dd${txt ? ' class="txt"' : ''}>${val}</dd>` : '';
     const ficha = `<dl class="ficha">
-      ${linhaFicha('Limite', limites(it).replace(/<span class="t">/g, '<span>').replace(/<\/span><span>/g, '</span><br><span>'))}
-      ${linhaFicha('Último cumprimento', it.efetuadoData || it.efetuadoTsn !== null ? `${dataItem(it.efetuadoData, it.efetuadoMes) || '—'}${it.efetuadoTsn !== null && it.efetuadoTsn !== undefined ? ` · TSN ${R.fmtH(it.efetuadoTsn)}` : ''}` : '')}
-      ${linhaFicha('Vencimento', r.vencData || r.vencTsn !== null ? [r.vencData ? R.fmtData(r.vencData) : '', r.vencTsn !== null ? `TSN ${R.fmtH(r.vencTsn)}` : ''].filter(Boolean).join(' · ') : '')}
+      ${linhaFicha('Limite', limites(it, false, a).replace(/<span class="t( base-cont)?">/g, '<span>').replace(/<\/span><span>/g, '</span><br><span>'))}
+      ${x.recorrente ? linhaFicha('Depois da 1ª', `a cada ${x.recorrente.horas ? R.fmtH(x.recorrente.horas) + ' h' : R.fmtInt(x.recorrente.ciclos) + ' ciclos'} — entra no lugar ao registrar o cumprimento`, true) : ''}
+      ${linhaFicha('Último cumprimento', it.efetuadoData || tem(it.efetuadoTsn) || tem(it.efetuadoCiclos) ? [dataItem(it.efetuadoData, it.efetuadoMes) || '—', tem(it.efetuadoTsn) ? rotTsn(a, it, it.efetuadoTsn) : '', tem(it.efetuadoCiclos) ? rotCsn(a, it, it.efetuadoCiclos) : ''].filter(Boolean).join(' · ') : '')}
+      ${linhaFicha('Vencimento', r.vencData || r.vencTsn !== null || r.vencCiclos !== null ? [r.vencData ? R.fmtData(r.vencData) : '', r.vencTsn !== null ? rotTsn(a, it, r.vencTsn) : '', r.vencCiclos !== null ? rotCsn(a, it, r.vencCiclos) : ''].filter(Boolean).join(' · ') : '')}
+      ${R.nomeBase(a, it.base) ? linhaFicha(`${esc(R.nomeBase(a, it.base))} hoje`, [r.contH !== null ? `TSN ${R.fmtH(r.contH)}` : 'TSN não informado', r.contC !== null ? `CSN ${R.fmtInt(r.contC)}` : ''].filter(Boolean).join(' · ')) : ''}
       ${linhaFicha('TSN do componente', r.tsnComp === 'IGN' ? 'IGN (ignorado)' : r.tsnComp !== null ? R.fmtH(r.tsnComp) : '')}
       ${linhaFicha('TSO', r.tso === 'NOVO' ? 'NOVO' : r.tso !== null ? R.fmtH(r.tso) : '')}
       ${linhaFicha('Referência', it.obs && ['vencido', 'atencao', 'ok', 'semregistro'].includes(sit) ? esc(it.obs) : '', true)}
+      ${linhaFicha('ATA / manual', esc(x.ref || ''), true)}${linhaFicha('Serviço', esc(x.servico || ''), true)}${linhaFicha('Efetividade', esc(x.efetividade || ''), true)}
+      ${linhaFicha('Boletim (SB)', esc(x.sb || ''), true)}${linhaFicha('Efetivação', x.efetivacao ? (/^\d{4}-/.test(x.efetivacao) ? R.fmtData(x.efetivacao) : esc(x.efetivacao)) : '')}
+      ${linhaFicha('Cumprimento', esc(x.cumprimento || ''), true)}${linhaFicha('FCVO / OS', esc(x.fcvo || ''), true)}${linhaFicha('Origem', esc(x.origem || ''), true)}
     </dl>`;
 
     const histHtml = hist.length
-      ? `<ol>${hist.map((c, k) => `<li><span><b>${R.fmtData(c.data) || '—'}</b>${c.tsn !== null && c.tsn !== undefined ? ` · TSN ${R.fmtH(c.tsn)}` : ''}<br><span class="motivo">${c.troca ? `Troca: N/S ${esc(c.troca.nsAntes || '—')} → ${esc(c.troca.nsDepois || '—')}. ` : ''}${esc(c.obs || 'sem referência')}</span></span>${k === 0 ? `<button type="button" class="botao pequeno sutil" data-acao="desfazerCumprimento" data-id="${c.id}">${ic('desfazer')}Desfazer</button>` : ''}</li>`).join('')}</ol>`
-      : `<p class="vazio">Nenhum cumprimento registrado no sistema. ${it.efetuadoData || it.efetuadoTsn !== null ? 'O último cumprimento acima veio do MICCA importado.' : ''}</p>`;
+      ? `<ol>${hist.map((c, k) => `<li><span><b>${R.fmtData(c.data) || '—'}</b>${c.tsn !== null && c.tsn !== undefined ? ` · TSN ${R.fmtH(c.tsn)}` : ''}${tem(c.ciclos) ? ` · CSN ${R.fmtInt(Number(c.ciclos))}` : ''}<br><span class="motivo">${c.troca ? `Troca: N/S ${esc(c.troca.nsAntes || '—')} → ${esc(c.troca.nsDepois || '—')}. ` : ''}${esc(c.obs || 'sem referência')}</span></span>${k === 0 ? `<button type="button" class="botao pequeno sutil" data-acao="desfazerCumprimento" data-id="${c.id}">${ic('desfazer')}Desfazer</button>` : ''}</li>`).join('')}</ol>`
+      : `<p class="vazio">Nenhum cumprimento registrado no sistema. ${it.efetuadoData || tem(it.efetuadoTsn) || tem(it.efetuadoCiclos) ? 'O último cumprimento acima veio da planilha importada.' : ''}</p>`;
 
     const podeCumprir = sit !== 'nota';
     U.abrirFolha(`<div class="dlg-caixa">
       <header class="dlg-cab"><div><div class="folha-local">${local}</div><h2 id="dlg-tit">${esc(it.nome)}</h2>
-        ${it.pn || it.ns ? `<div class="pnns">${it.pn ? `<span>P/N ${esc(it.pn)}</span>` : ''}${it.ns ? `<span>N/S ${esc(it.ns)}</span>` : ''}</div>` : ''}</div>
+        ${refs(it) ? `<div class="pnns">${refs(it)}</div>` : ''}</div>
         <button type="button" class="botao sutil icone" data-acao="fecharDialogo" aria-label="Fechar">${ic('fechar')}</button></header>
       <div class="dlg-corpo">
         <div class="resumo-venc">${U.etiqueta(sit) || ''}<p>${frase}</p>${['vencido', 'atencao', 'ok'].includes(sit) ? U.medidor(r) : ''}</div>

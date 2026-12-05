@@ -22,19 +22,22 @@
     const NA = 'N/A';
     const h = v => (v === null || v === undefined || v === '') ? NA : R.fmtH(v);
     const iv = v => v ? R.intervaloTxt(R.lerIntervalo(v), true) : NA;
-    const base = [esc(iv(it.tlvData)), esc(h(it.tlvHoras)), esc(iv(it.tboData)), esc(h(it.tboHoras))];
+    const tem = v => v !== null && v !== undefined && v !== '';
+    /* coluna de horas que também leva ciclos (C) quando o item é controlado por ciclos */
+    const hc = (hr, ci, vazio) => [tem(hr) ? R.fmtH(hr) : '', tem(ci) ? `${R.fmtInt(Number(ci))} C` : ''].filter(Boolean).join(' / ') || vazio;
+    const base = [esc(iv(it.tlvData)), esc(h(it.tlvHoras)), esc(iv(it.tboData)), esc(hc(it.tboHoras, it.tboCiclos, NA))];
     const sit = r.situacao;
     const marca = { outro: '**', na: NA, oc: 'O/C', pendente: 'regularizando' }[sit];
     if (marca) return [...base, ...Array(8).fill(marca)];
     const tsn = r.tsnComp === 'IGN' ? 'IGN' : r.tsnComp !== null ? R.fmtH(r.tsnComp) : NA;
     const tso = r.tso === 'NOVO' ? 'NOVO' : r.tso !== null ? R.fmtH(r.tso) : NA;
     const efD = it.efetuadoData ? R.fmtData(it.efetuadoData, it.efetuadoMes) : '';
-    const efT = it.efetuadoTsn !== null && it.efetuadoTsn !== undefined ? R.fmtH(it.efetuadoTsn) : (it.efetuadoData ? NA : '');
-    const vermelhoD = r.diasRest !== null && r.diasRest < 0, vermelhoH = r.horasRest !== null && r.horasRest < 0;
+    const efT = hc(it.efetuadoTsn, it.efetuadoCiclos, it.efetuadoData ? NA : '');
+    const vermelhoD = r.diasRest !== null && r.diasRest < 0, vermelhoH = (r.horasRest !== null && r.horasRest < 0) || (r.ciclosRest !== null && r.ciclosRest < 0);
     const vD = r.vencData ? R.fmtData(r.vencData, it.validade ? it.validadeMes : it.efetuadoMes) : (sit === 'semregistro' ? '' : NA);
-    const vT = r.vencTsn !== null ? R.fmtH(r.vencTsn) : (sit === 'semregistro' ? '' : NA);
+    const vT = hc(r.vencTsn, r.vencCiclos, sit === 'semregistro' ? '' : NA);
     const dD = r.diasRest !== null ? String(r.diasRest).replace('-', '−') : (sit === 'semregistro' ? '' : NA);
-    const dH = r.horasRest !== null ? R.fmtH(r.horasRest) : NA;
+    const dH = hc(r.horasRest, r.ciclosRest, NA);
     const vm = (txt, v) => v ? `<span class="v">${txt}</span>` : txt;
     return [...base, tsn, tso, efD, efT, `<b>${vm(vD, vermelhoD)}</b>`, `<b>${vm(vT, vermelhoH)}</b>`, `<b>${vm(dD, vermelhoD)}</b>`, `<b>${vm(dH, vermelhoH)}</b>`];
   }
@@ -48,15 +51,24 @@
     const util = R.utilizacaoDia(a, await D.lancamentos.todos(), ctx.ref).porDia;
 
     /* cabeçalho: célula mostra todos os grandes componentes; motor/hélice só o próprio */
-    const grandes = a.mapas.filter(m => m.tipo !== 'celula' && (mapa.tipo === 'celula' || m.id === mapa.id));
-    const todosItens = mapa.tipo === 'celula' ? await D.itens.daAeronave(id) : itens;
+    const geral = mapa.tipo === 'celula' || mapa.tipo === 'ad';
+    const grandes = a.mapas.filter(m => (m.tipo === 'motor' || m.tipo === 'helice') && (geral || m.id === mapa.id));
+    const todosItens = geral ? await D.itens.daAeronave(id) : itens;
     const linhaGrande = m => {
       const p = todosItens.find(i => i.mapa === m.id && i.principal);
-      const r = p ? R.calcular(p, a, ctx, util) : null;
-      const tsn = r ? (r.tsnComp === 'IGN' ? 'IGN' : R.fmtH(r.tsnComp)) : '';
-      const tso = r ? (r.tso === 'NOVO' ? 'NOVO' : R.fmtH(r.tso)) : '';
-      return `<div class="doc-cab2"><span>${esc(m.nome)}${m.fabricante ? ` (${esc(m.fabricante)})` : ''}</span><span>Modelo: <b>${esc(m.modelo || '')}</b></span><span>S/N: <b>${esc(m.sn || '')}</b></span><span>TSN: <b>${tsn}</b></span><span>TSO: <b>${tso}</b></span></div>`;
+      let tsn = '', tso = '', ciclos = '';
+      if (p) {                                   // MICCA: tempos do item principal
+        const r = R.calcular(p, a, ctx, util);
+        tsn = r.tsnComp === 'IGN' ? 'IGN' : R.fmtH(r.tsnComp);
+        tso = r.tso === 'NOVO' ? 'NOVO' : R.fmtH(r.tso);
+      } else {                                   // CTM: tempos gravados no motor/hélice
+        const c = R.componente(a, m) || {};
+        tsn = R.fmtH(c.tsn); tso = R.fmtH(c.tso);
+        ciclos = [c.csn !== null && c.csn !== undefined ? `CSN: <b>${R.fmtInt(c.csn)}</b>` : '', c.cso !== null && c.cso !== undefined ? `CSO: <b>${R.fmtInt(c.cso)}</b>` : ''].filter(Boolean).join(' &nbsp; ');
+      }
+      return `<div class="doc-cab2"><span>${esc(m.nome)}${m.fabricante ? ` (${esc(m.fabricante)})` : ''}</span><span>Modelo: <b>${esc(m.modelo || '')}</b></span><span>S/N: <b>${esc(m.sn || '')}</b></span><span>TSN: <b>${tsn}</b>${ciclos ? ' &nbsp; ' + ciclos : ''}</span><span>TSO: <b>${tso}</b></span></div>`;
     };
+    const obsDe = it => [it.extra && it.extra.ref ? `ATA ${it.extra.ref}` : '', R.nomeBase(a, it.base) ? `Conta no ${R.nomeBase(a, it.base)}` : '', it.obs].filter(Boolean).join(' · ');
 
     let corpo = '', secao = null, grupo = null;
     for (const it of itens) {
@@ -65,7 +77,7 @@
       if (it.grupo !== grupo) { grupo = it.grupo; if (grupo) corpo += `<tr class="grp"><td>${esc(grupo)}</td><td colspan="15"></td></tr>`; }
       const r = R.calcular(it, a, ctx, util);
       const c = colunas(it, r);
-      corpo += `<tr><td class="nome">${esc(it.nome)}</td><td>${esc(it.pn)}</td><td>${esc(it.ns)}</td>${c.map((v, k) => `<td class="n${k >= 8 ? ' b' : ''}">${v}</td>`).join('')}<td class="obs">${esc(it.obs)}</td></tr>`;
+      corpo += `<tr><td class="nome">${esc(it.nome)}</td><td>${esc(it.pn)}</td><td>${esc(it.ns)}</td>${c.map((v, k) => `<td class="n${k >= 8 ? ' b' : ''}">${v}</td>`).join('')}<td class="obs">${esc(obsDe(it))}</td></tr>`;
     }
 
     const html = `
@@ -81,22 +93,23 @@
         <div class="doc-mapa">${esc((mapa.tipo === 'celula' ? 'CÉLULA' : mapa.nome).toUpperCase())}</div>
         <div class="doc-cab">
           <span>Matrícula: <b>${esc(a.matricula)}</b></span><span>Fabricante: <b>${esc(a.fabricante)}</b></span><span>Modelo: <b>${esc(a.modelo)}</b></span><span>S/N: <b>${esc(a.sn)}</b> &nbsp; Ano fabr.: <b>${esc(a.ano || '')}</b></span>
-          <span>TSN Cel.: <b>${R.fmtH(a.tsn)}</b></span><span>TSO Cel.: <b>${a.tso !== null && a.tso !== undefined ? R.fmtH(a.tso) : 'N/A'}</b></span><span></span><span>Data: <b>${R.fmtData(ctx.ref)}</b></span>
+          <span>TSN Cel.: <b>${R.fmtH(a.tsn)}</b></span><span>TSO Cel.: <b>${a.tso !== null && a.tso !== undefined ? R.fmtH(a.tso) : 'N/A'}</b></span><span>C/T Cel.: <b>${a.ciclos !== null && a.ciclos !== undefined && a.ciclos !== '' ? R.fmtInt(Number(a.ciclos)) : 'N/A'}</b></span><span>Data: <b>${R.fmtData(ctx.ref)}</b></span>
         </div>
         ${grandes.map(linhaGrande).join('')}
         <div class="doc-man"><span>Manual de referência: <b>${esc(a.manualRef || '')}</b></span><span>Última revisão: <b>${a.manualRev ? R.fmtData(a.manualRev) : ''}</b></span></div>
         <table class="doc-tab">
           <thead>
             <tr><th rowspan="2">NOMENCLATURA</th><th rowspan="2">P/N</th><th rowspan="2">N/S</th><th colspan="2">TLV</th><th colspan="2">TBO</th><th rowspan="2">TSN</th><th rowspan="2">TSO</th><th colspan="2">EFETUADO</th><th colspan="2">VENCIMENTO</th><th colspan="2">DISPONIBILIDADE</th><th rowspan="2">OBS</th></tr>
-            <tr><th>DATA</th><th>HORAS</th><th>DATA</th><th>HORAS</th><th>DATA</th><th>TSN</th><th>DATA</th><th>TSN</th><th>Tempo (Dias)</th><th>HS</th></tr>
+            <tr><th>DATA</th><th>HORAS</th><th>DATA</th><th>HORAS${itens.some(i => i.tboCiclos !== null && i.tboCiclos !== undefined) ? ' / C' : ''}</th><th>DATA</th><th>TSN</th><th>DATA</th><th>TSN</th><th>Tempo (Dias)</th><th>HS</th></tr>
           </thead>
           <tbody>${corpo || '<tr><td colspan="16">Nenhum item cadastrado neste mapa.</td></tr>'}</tbody>
         </table>
-        ${mapa.tipo === 'celula' ? ABREV : ''}
+        ${geral ? ABREV : ''}
         <div class="doc-rodape"><span>______________________ Inspetor</span><span>Gerado pelo AeroControl</span><span>MICCA${esc(a.matricula)}</span></div>
       </article></div>`;
     return { titulo: `MICCA ${a.matricula} · ${mapa.nome}`, html };
   };
 
   AC.acoes.imprimir = () => window.print();
+  AC.acoes.imprimirPrograma = () => window.print();
 })();

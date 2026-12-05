@@ -68,6 +68,14 @@ create table if not exists cumprimentos (
 );
 create index if not exists cumprimentos_item on cumprimentos (item_id);
 
+-- dez/2026: CTM de bimotor — ciclos, itens contados pelo motor, referências da planilha e tabelas de consulta
+alter table aeronaves add column if not exists tabelas jsonb;            -- aba "Programa": tabelas da planilha, só consulta
+alter table itens add column if not exists base text;                   -- contador do item: null = célula; 'motor-e' / 'motor-d' = horas/ciclos do motor
+alter table itens add column if not exists tbo_ciclos numeric;          -- limite em ciclos (pousos)
+alter table itens add column if not exists efetuado_ciclos numeric;     -- ciclos do contador no último cumprimento
+alter table itens add column if not exists extra jsonb;                 -- ATA/ref. do manual, serviço, efetividade, dados da AD…
+alter table cumprimentos add column if not exists ciclos numeric;
+
 -- ============ acesso: só usuário logado E autorizado ============
 do $$
 declare t text;
@@ -88,9 +96,11 @@ declare n int;
 begin
   delete from itens where id = any(coalesce(apagar, '{}'));
   insert into itens (id, aeronave_id, mapa, secao, grupo, ordem, nome, pn, ns, tlv_data, tlv_horas, tbo_data, tbo_horas,
-    validade, validade_mes, efetuado_data, efetuado_mes, efetuado_tsn, tsn_base, tsn_ign, tso_novo, situacao, ref_mapa, obs, principal, atualizado_em)
+    validade, validade_mes, efetuado_data, efetuado_mes, efetuado_tsn, tsn_base, tsn_ign, tso_novo, situacao, ref_mapa, obs, principal,
+    base, tbo_ciclos, efetuado_ciclos, extra, atualizado_em)
   select id, aeronave_id, mapa, secao, grupo, ordem, nome, pn, ns, tlv_data, tlv_horas, tbo_data, tbo_horas,
-    validade, validade_mes, efetuado_data, efetuado_mes, efetuado_tsn, tsn_base, tsn_ign, tso_novo, coalesce(situacao, 'controlado'), ref_mapa, obs, principal, now()
+    validade, validade_mes, efetuado_data, efetuado_mes, efetuado_tsn, tsn_base, tsn_ign, tso_novo, coalesce(situacao, 'controlado'), ref_mapa, obs, principal,
+    base, tbo_ciclos, efetuado_ciclos, extra, now()
   from jsonb_populate_recordset(null::itens, coalesce(gravar, '[]'))
   on conflict (id) do update set
     aeronave_id = excluded.aeronave_id, mapa = excluded.mapa, secao = excluded.secao, grupo = excluded.grupo, ordem = excluded.ordem,
@@ -98,7 +108,8 @@ begin
     tbo_data = excluded.tbo_data, tbo_horas = excluded.tbo_horas, validade = excluded.validade, validade_mes = excluded.validade_mes,
     efetuado_data = excluded.efetuado_data, efetuado_mes = excluded.efetuado_mes, efetuado_tsn = excluded.efetuado_tsn,
     tsn_base = excluded.tsn_base, tsn_ign = excluded.tsn_ign, tso_novo = excluded.tso_novo, situacao = excluded.situacao,
-    ref_mapa = excluded.ref_mapa, obs = excluded.obs, principal = excluded.principal, atualizado_em = now();
+    ref_mapa = excluded.ref_mapa, obs = excluded.obs, principal = excluded.principal,
+    base = excluded.base, tbo_ciclos = excluded.tbo_ciclos, efetuado_ciclos = excluded.efetuado_ciclos, extra = excluded.extra, atualizado_em = now();
   get diagnostics n = row_count;
   return n;
 end $$;
@@ -137,7 +148,8 @@ begin
 end $$;
 
 -- registra um cumprimento: guarda o item como estava e aplica os campos novos
-create or replace function registrar_cumprimento(p_item text, p_campos jsonb, p_data date, p_tsn numeric, p_obs text default '', p_troca jsonb default null)
+drop function if exists registrar_cumprimento(text, jsonb, date, numeric, text, jsonb);   -- versão sem ciclos (até nov/2026)
+create or replace function registrar_cumprimento(p_item text, p_campos jsonb, p_data date, p_tsn numeric, p_obs text default '', p_troca jsonb default null, p_ciclos numeric default null)
 returns jsonb language plpgsql set search_path = public as $$
 declare velho itens; novo itens; c cumprimentos;
 begin
@@ -145,8 +157,8 @@ begin
   if not found then raise exception 'Item não encontrado.'; end if;
   novo := jsonb_populate_record(velho, coalesce(p_campos, '{}') - 'id' - 'aeronave_id');
   perform gravar_itens('{}', jsonb_build_array(to_jsonb(novo)));
-  insert into cumprimentos (item_id, aeronave_id, data, tsn, obs, troca, antes)
-  values (p_item, velho.aeronave_id, p_data, p_tsn, coalesce(p_obs, ''), p_troca, to_jsonb(velho))
+  insert into cumprimentos (item_id, aeronave_id, data, tsn, ciclos, obs, troca, antes)
+  values (p_item, velho.aeronave_id, p_data, p_tsn, p_ciclos, coalesce(p_obs, ''), p_troca, to_jsonb(velho))
   returning * into c;
   select * into novo from itens where id = p_item;
   return jsonb_build_object('cumprimento', to_jsonb(c), 'item', to_jsonb(novo));

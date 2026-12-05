@@ -113,14 +113,49 @@
     return { porDia: (aeronave.utilMensal || 0) / 30.4375, origem: 'cadastro' };
   }
 
+  /* ---------- contadores: célula e grandes componentes ----------
+     Motor e hélice guardam TSN/CSN/TSO/CSO de um dia (refTsn/refCiclos = TSN e ciclos da célula naquele dia)
+     e andam junto com a célula: hoje = valor gravado + o que a célula voou desde então. */
+  const vazioN = v => v === null || v === undefined || v === '';
+  const r1 = v => Math.round(v * 10) / 10;
+  function componente(aeronave, m) {
+    if (!m || m.tipo === 'celula') return null;
+    const ch = Number(aeronave.tsn) || 0, cc = vazioN(aeronave.ciclos) ? null : Number(aeronave.ciclos);
+    const dh = ch - (vazioN(m.refTsn) ? ch : Number(m.refTsn));
+    const dc = cc !== null && !vazioN(m.refCiclos) ? cc - Number(m.refCiclos) : 0;
+    const h = v => vazioN(v) ? null : r1(Number(v) + dh), c = v => vazioN(v) ? null : Math.round(Number(v) + dc);
+    return { tsn: h(m.tsn), csn: c(m.csn), tso: h(m.tso), cso: c(m.cso) };
+  }
+  /* horas e ciclos que um item enxerga: os da célula, ou os do motor indicado em item.base */
+  function contador(aeronave, base) {
+    const cel = { h: Number(aeronave.tsn) || 0, c: vazioN(aeronave.ciclos) ? null : Number(aeronave.ciclos) };
+    if (!base || base === 'celula') return cel;
+    const m = (aeronave.mapas || []).find(x => x.id === base);
+    const comp = componente(aeronave, m);
+    return comp ? { h: comp.tsn, c: comp.csn } : cel;
+  }
+  /* "Motor LH" quando o item conta pelo motor; '' quando conta pela célula */
+  function nomeBase(aeronave, base) {
+    if (!base || base === 'celula') return '';
+    const m = (aeronave.mapas || []).find(x => x.id === base);
+    return m ? m.nome : '';
+  }
+  /* ciclos por hora voada (para prever vencimento por ciclos); sem histórico, 1 pouso por hora */
+  function ciclosPorHora(aeronave) {
+    const t = Number(aeronave.tsn) || 0, c = Number(aeronave.ciclos) || 0;
+    return t > 50 && c > 0 ? c / t : 1;
+  }
+
   /* núcleo: calcula tudo de um item */
   function calcular(item, aeronave, ctx, utilDia) {
     const r = {
-      situacao: item.situacao || 'controlado', vencData: null, vencTsn: null, diasRest: null, horasRest: null,
+      situacao: item.situacao || 'controlado', vencData: null, vencTsn: null, vencCiclos: null, diasRest: null, horasRest: null, ciclosRest: null,
       tsnComp: null, tso: null, rege: null, previsao: null, diasEquiv: Infinity,
-      fracD: null, fracH: null, alertaD: false, alertaH: false, ivDias: null, ivHoras: null
+      fracD: null, fracH: null, fracC: null, alertaD: false, alertaH: false, alertaC: false, ivDias: null, ivHoras: null, ivCiclos: null
     };
-    const tsnCel = aeronave.tsn;
+    const cont = contador(aeronave, item.base);
+    r.contH = cont.h; r.contC = cont.c;
+    const tsnCel = cont.h;
 
     /* tempos do componente */
     if (item.tsnBase === 'IGN') r.tsnComp = 'IGN';
@@ -153,8 +188,8 @@
       r.alertaD = r.diasRest <= lim;
     }
 
-    /* vencimento por horas */
-    if (temHoras && item.efetuadoTsn !== null && item.efetuadoTsn !== undefined) {
+    /* vencimento por horas (da célula ou do motor do item) */
+    if (temHoras && item.efetuadoTsn !== null && item.efetuadoTsn !== undefined && tsnCel !== null) {
       r.ivHoras = Math.min(...horasLim.map(Number));
       r.vencTsn = item.efetuadoTsn + r.ivHoras;
       r.horasRest = Math.round((r.vencTsn - tsnCel) * 10) / 10;
@@ -162,33 +197,43 @@
       r.alertaH = r.horasRest <= Math.min(ctx.alertaHoras, r.ivHoras * 0.25);
     }
 
-    const faltaData = temCal && !r.vencData;
-    const faltaHoras = temHoras && r.vencTsn === null;
-    if ((faltaData && faltaHoras) || (faltaData && !temHoras) || (faltaHoras && !temCal) || (!temCal && !temHoras)) {
+    /* vencimento por ciclos (pousos da célula ou ciclos do motor) */
+    if (!vazioN(item.tboCiclos) && !vazioN(item.efetuadoCiclos) && cont.c !== null) {
+      r.ivCiclos = Number(item.tboCiclos);
+      r.vencCiclos = Number(item.efetuadoCiclos) + r.ivCiclos;
+      r.ciclosRest = r.vencCiclos - cont.c;
+      r.fracC = Math.max(0, Math.min(1, r.ciclosRest / r.ivCiclos));
+      r.alertaC = r.ciclosRest <= Math.min(ctx.alertaHoras, r.ivCiclos * 0.25);
+    }
+
+    /* sem nenhum vencimento calculável (falta o último cumprimento, ou o item não tem limite) */
+    if (!r.vencData && r.vencTsn === null && r.vencCiclos === null) {
       r.situacao = 'semregistro';
       return r;
     }
 
     /* o que ocorrer primeiro */
-    const diasPorHoras = r.horasRest !== null && utilDia > 0 ? r.horasRest / utilDia : null;
-    const candidatos = [];
-    if (r.diasRest !== null) candidatos.push({ por: 'data', dias: r.diasRest });
-    if (diasPorHoras !== null) candidatos.push({ por: 'horas', dias: diasPorHoras });
-    if (candidatos.length) {
-      candidatos.sort((a, b) => a.dias - b.dias);
-      r.rege = candidatos[0].por;
-      r.diasEquiv = candidatos[0].dias;
+    const uH = utilDia > 0 ? utilDia : 0, uC = uH * ciclosPorHora(aeronave);
+    const limites = [];
+    if (r.diasRest !== null) limites.push({ por: 'data', rest: r.diasRest, dias: r.diasRest });
+    if (r.horasRest !== null) limites.push({ por: 'horas', rest: r.horasRest, dias: uH > 0 ? r.horasRest / uH : null });
+    if (r.ciclosRest !== null) limites.push({ por: 'ciclos', rest: r.ciclosRest, dias: uC > 0 ? r.ciclosRest / uC : null });
+    const comDias = limites.filter(l => l.dias !== null).sort((a, b) => a.dias - b.dias);
+    if (comDias.length) {
+      r.rege = comDias[0].por;
+      r.diasEquiv = comDias[0].dias;
       r.previsao = somaDias(ctx.ref, Math.floor(r.diasEquiv));
-    } else if (r.horasRest !== null) {
-      r.rege = 'horas';
-      r.diasEquiv = r.horasRest < 0 ? -1 : 1e6 + r.horasRest;
+    } else {
+      const l = limites.sort((a, b) => a.rest - b.rest)[0];
+      r.rege = l.por;
+      r.diasEquiv = l.rest < 0 ? -1 : 1e6 + l.rest;
     }
-    /* sem utilização conhecida: horas negativas ainda mandam */
-    if (r.horasRest !== null && r.horasRest < 0 && (r.diasRest === null || r.diasRest >= 0)) r.rege = 'horas';
-    if (r.diasRest !== null && r.diasRest < 0 && (r.horasRest === null || r.horasRest >= 0)) r.rege = 'data';
+    /* sem utilização conhecida: o único limite já estourado manda */
+    const estourados = limites.filter(l => l.rest < 0);
+    if (estourados.length === 1) r.rege = estourados[0].por;
 
-    if ((r.diasRest !== null && r.diasRest < 0) || (r.horasRest !== null && r.horasRest < 0)) r.situacao = 'vencido';
-    else if (r.alertaD || r.alertaH) r.situacao = 'atencao';
+    if (estourados.length) r.situacao = 'vencido';
+    else if (r.alertaD || r.alertaH || r.alertaC) r.situacao = 'atencao';
     else r.situacao = 'ok';
     return r;
   }
@@ -224,6 +269,6 @@
   AC.regras = {
     hojeISO, diffDias, somaDias, somaMeses, somaIntervalo, lerIntervalo, intervaloTxt, intervaloEmDias,
     fmtData, fmtH, fmtInt, lerNumero, prazoHumano, SITUACOES, contexto, utilizacaoDia, calcular,
-    resumoAeronave, porUrgencia
+    resumoAeronave, porUrgencia, componente, contador, nomeBase
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -18,13 +18,13 @@
 
   /* ---------- nomes: camelCase no app ⇄ snake_case no banco ---------- */
   const COLUNAS = {
-    aeronaves: 'id matricula fabricante modelo sn ano tsn tso posicao_data util_mensal ciclos manual_ref manual_rev origem mapas criado_em',
-    itens: 'id aeronave_id mapa secao grupo ordem nome pn ns tlv_data tlv_horas tbo_data tbo_horas validade validade_mes efetuado_data efetuado_mes efetuado_tsn tsn_base tsn_ign tso_novo situacao ref_mapa obs principal',
+    aeronaves: 'id matricula fabricante modelo sn ano tsn tso posicao_data util_mensal ciclos manual_ref manual_rev origem mapas tabelas criado_em',
+    itens: 'id aeronave_id mapa secao grupo ordem nome pn ns tlv_data tlv_horas tbo_data tbo_horas validade validade_mes efetuado_data efetuado_mes efetuado_tsn tsn_base tsn_ign tso_novo situacao ref_mapa obs principal base tbo_ciclos efetuado_ciclos extra',
     lancamentos: 'id aeronave_id data horas pousos obs tsn_antes tsn_apos posicao_antes criado_em',
-    cumprimentos: 'id item_id aeronave_id data tsn obs troca antes criado_em'
+    cumprimentos: 'id item_id aeronave_id data tsn ciclos obs troca antes criado_em'
   };
   for (const t in COLUNAS) COLUNAS[t] = COLUNAS[t].split(' ');
-  const SEM_VAZIO = new Set('ano tsn tso posicao_data util_mensal ciclos manual_rev ordem tlv_horas tbo_horas validade efetuado_data efetuado_tsn tsn_base data horas pousos tsn_antes tsn_apos posicao_antes criado_em'.split(' '));
+  const SEM_VAZIO = new Set('ano tsn tso posicao_data util_mensal ciclos manual_rev ordem tlv_horas tbo_horas validade efetuado_data efetuado_tsn tsn_base data horas pousos tsn_antes tsn_apos posicao_antes criado_em tbo_ciclos efetuado_ciclos base'.split(' '));
   const TEXTO = new Set('secao grupo pn ns tlvData tboData obs fabricante modelo sn manualRef origem'.split(' '));
   const camel = k => k.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
 
@@ -253,7 +253,8 @@
     async registrar(item, novo) {
       const r = await rpc('registrar_cumprimento', {
         p_item: item.id, p_campos: paraBanco('itens', novo.campos || {}, true),
-        p_data: novo.efetuadoData || null, p_tsn: novo.efetuadoTsn ?? null, p_obs: novo.obs || '', p_troca: novo.troca || null
+        p_data: novo.efetuadoData || null, p_tsn: novo.efetuadoTsn ?? null, p_obs: novo.obs || '', p_troca: novo.troca || null,
+        p_ciclos: novo.efetuadoCiclos ?? null
       });
       const c = doBanco('cumprimentos', r.cumprimento);
       db.cumprimentos.push(c);

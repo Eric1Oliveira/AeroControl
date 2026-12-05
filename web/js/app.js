@@ -67,10 +67,11 @@
     return rot ? `<span class="pilula p-${sit}">${esc(rot)}</span>` : '';
   }
 
-  /* medidor duplo: H (horas) e D (dias); o limite que vence primeiro fica aceso */
+  /* medidor: H (horas), C (ciclos) e D (dias); o limite que vence primeiro fica aceso */
   function medidor(r) {
     const L = [];
     if (r.horasRest !== null) L.push({ rot: 'H', nome: 'horas', f: r.fracH, txt: `${R.fmtH(r.horasRest)} h`, m: r.horasRest < 0 ? 'vencido' : r.alertaH ? 'atencao' : 'ok', rege: r.rege === 'horas' });
+    if (r.ciclosRest !== null && r.ciclosRest !== undefined) L.push({ rot: 'C', nome: 'ciclos', f: r.fracC, txt: `${R.fmtInt(r.ciclosRest)} c`, m: r.ciclosRest < 0 ? 'vencido' : r.alertaC ? 'atencao' : 'ok', rege: r.rege === 'ciclos' });
     if (r.diasRest !== null) L.push({ rot: 'D', nome: 'dias', f: r.fracD ?? Math.max(0, Math.min(1, r.diasRest / 730)), txt: `${R.fmtInt(r.diasRest)} d`, m: r.diasRest < 0 ? 'vencido' : r.alertaD ? 'atencao' : 'ok', rege: r.rege === 'data' });
     if (!L.length) return '';
     if (L.length === 1) L[0].rege = true;
@@ -83,6 +84,7 @@
     const partes = [];
     if (r.diasRest !== null) partes.push(r.diasRest < 0 ? `vencido ${R.prazoHumano(r.diasRest)}` : r.diasRest === 0 ? 'vence hoje' : `${R.prazoHumano(r.diasRest)}`);
     if (r.horasRest !== null) partes.push(r.horasRest < 0 ? `${R.fmtH(-r.horasRest)} h além do limite` : `${R.fmtH(r.horasRest)} h`);
+    if (r.ciclosRest !== null && r.ciclosRest !== undefined) partes.push(r.ciclosRest < 0 ? `${R.fmtInt(-r.ciclosRest)} ciclos além do limite` : `${R.fmtInt(r.ciclosRest)} ciclos`);
     return partes.join(' · ');
   }
 
@@ -229,7 +231,7 @@
     for (const a of avs) if (a.matricula.toLowerCase().includes(q.replace(/\s/g, ''))) achados.push({ tipo: 'av', a });
     for (const it of itens) {
       if (it.situacao === 'nota') continue;
-      const alvo = `${it.nome} ${it.pn} ${it.ns} ${porId.get(it.aeronaveId)?.matricula || ''}`.toLowerCase();
+      const alvo = `${it.nome} ${it.pn} ${it.ns} ${porId.get(it.aeronaveId)?.matricula || ''} ${(it.extra && it.extra.ref) || ''}`.toLowerCase();
       if (termos.every(t => alvo.includes(t))) achados.push({ tipo: 'item', it, a: porId.get(it.aeronaveId) });
       if (achados.length > 40) break;
     }

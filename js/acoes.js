@@ -12,6 +12,11 @@
   const opt = (v, rot, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(rot)}</option>`;
   const campo = (rot, html, cls, dica, id) => `<div class="campo ${cls || ''}"${id ? ` id="${id}"` : ''}>${rot ? `<label${html.includes('id="') ? ` for="${html.match(/id="([^"]+)"/)[1]}"` : ''}>${rot}</label>` : ''}${html}${dica ? `<span class="dica">${dica}</span>` : ''}</div>`;
   const temHoras = it => [it.tboHoras, it.tlvHoras].some(v => v !== null && v !== undefined && v !== '');
+  const tem = v => v !== null && v !== undefined && v !== '';
+  /* "da célula" ou "do Motor LH": de onde o item tira horas e ciclos */
+  const doContador = (a, it) => R.nomeBase(a, it.base) ? `do ${R.nomeBase(a, it.base)}` : 'da célula';
+  const usaCiclos = it => tem(it.tboCiclos) || tem(it.efetuadoCiclos) || !!(it.extra && it.extra.recorrente && it.extra.recorrente.ciclos);
+  const intervaloRec = rec => rec.horas ? `${R.fmtH(rec.horas)} h` : `${R.fmtInt(rec.ciclos)} ciclos`;
 
   async function aeronavePadrao(el) {
     if (el && el.dataset && el.dataset.av) return el.dataset.av;
@@ -68,14 +73,15 @@
     const itens = await D.itens.daAeronave(a.id);
     const lans = await D.lancamentos.todos();
     const antes = R.resumoAeronave(a, itens, ctx, lans);
-    const depois = R.resumoAeronave(Object.assign({}, a, { tsn: a.tsn + horas }), itens, ctx, lans);
+    const pousos = Math.round(R.lerNumero(val(f, 'pousos')) || 0);   // pousos viram ciclos (célula e motores)
+    const depois = R.resumoAeronave(Object.assign({}, a, { tsn: a.tsn + horas }, pousos > 0 ? { ciclos: (Number(a.ciclos) || 0) + pousos } : {}), itens, ctx, lans);
     const mudam = { atencao: [], vencido: [] };
     for (const it of itens) {
       const s0 = antes.calc.get(it.id)?.situacao, s1 = depois.calc.get(it.id)?.situacao;
       if (s0 !== s1 && mudam[s1]) mudam[s1].push(it.nome.length < 22 && it.secao ? `${it.nome} (${it.secao.charAt(0) + it.secao.slice(1).toLowerCase()})` : it.nome);
     }
     const lista = (t, l) => l.length ? `<br>${t}: <b>${l.length}</b><ul>${l.slice(0, 4).map(n => `<li>${esc(n)}</li>`).join('')}${l.length > 4 ? `<li>e mais ${l.length - 4}</li>` : ''}</ul>` : '';
-    box.innerHTML = `Novo TSN: <b>${R.fmtH(a.tsn + horas)} h</b> (+${R.fmtH(horas)} h).` +
+    box.innerHTML = `Novo TSN: <b>${R.fmtH(a.tsn + horas)} h</b> (+${R.fmtH(horas)} h)${pousos > 0 ? ` · ciclos <b>${R.fmtInt((Number(a.ciclos) || 0) + pousos)}</b>` : ''}.` +
       (mudam.atencao.length || mudam.vencido.length ? lista('Passam a vencidos', mudam.vencido) + lista('Entram em atenção', mudam.atencao) : '<br>Nenhum item muda de situação.') +
       (horas > 24 && !modoTsn ? `<br><b>Confira:</b> mais de 24 h num único lançamento.` : '');
   };
@@ -99,14 +105,16 @@
     const it = await D.itens.obter(el.dataset.id);
     const a = await D.aeronaves.obter(it.aeronaveId);
     const ctx = ctxAtual();
-    const usaTsn = temHoras(it) || (it.tsnBase !== null && it.tsnBase !== undefined);
+    const usaTsn = temHoras(it) || (it.tsnBase !== null && it.tsnBase !== undefined) || (tem(it.efetuadoTsn) && !usaCiclos(it));
+    const cont = R.contador(a, it.base), de = esc(doContador(a, it));
     const componente = !!(it.pn || it.ns || it.tsoNovo);
     U.abrirDialogo(U.moldura({
       titulo: 'Registrar cumprimento', sub: esc(it.nome),
       form: 'cumprimento', previa: 'cumprimento',
       corpo: `<input type="hidden" name="id" value="${it.id}"><div class="form-grade">
         ${campo('Data do cumprimento', `<input id="cu-data" name="data" type="date" value="${ctx.ref}" max="${ctx.ref}" required>`, 'meia')}
-        ${usaTsn ? campo('TSN da célula no cumprimento', `<input id="cu-tsn" name="tsn" inputmode="decimal" value="${R.fmtH(a.tsn)}">`, 'meia', `TSN atual: ${R.fmtH(a.tsn)} h`) : ''}
+        ${usaTsn ? campo(`TSN ${de} no cumprimento`, `<input id="cu-tsn" name="tsn" inputmode="decimal" value="${R.fmtH(cont.h)}">`, 'meia', cont.h !== null ? `TSN atual: ${R.fmtH(cont.h)} h` : 'TSN não informado no cadastro da aeronave.') : ''}
+        ${usaCiclos(it) ? campo(`Ciclos ${de} no cumprimento`, `<input id="cu-cic" name="ciclos" inputmode="numeric" value="${cont.c !== null ? cont.c : ''}">`, 'meia', cont.c !== null ? `CSN atual: ${R.fmtInt(cont.c)}` : 'Ciclos não informados no cadastro da aeronave.') : ''}
         ${campo('Referência (vai para a coluna OBS)', `<textarea id="cu-obs" name="obs" rows="2" placeholder="Oficina, COM/ANAC, caderneta e página. Ex.: AMÉRICA DO SUL, COM 199903-03/ANAC (Cad. Cel. # 02, pág. 077)"></textarea>`, 'c6')}
         ${componente ? `<label class="alternar" style="grid-column:1/-1"><input type="checkbox" name="troca">Houve troca do componente (novo P/N ou N/S)</label>
         <div id="cu-troca" class="form-grade" style="grid-column:1/-1" hidden>
@@ -125,9 +133,20 @@
     const a = await D.aeronaves.obter(it.aeronaveId);
     const data = val(f, 'data');
     const tsn = f.elements.tsn ? R.lerNumero(val(f, 'tsn')) : null;
+    const cic = f.elements.ciclos ? R.lerNumero(val(f, 'ciclos')) : null;
+    const ciclos = cic === null ? null : Math.round(cic);
     const troca = marcado(f, 'troca');
     const campos = { efetuadoData: data, efetuadoMes: false, obs: val(f, 'obs') };
     if (f.elements.tsn) campos.efetuadoTsn = tsn;
+    if (f.elements.ciclos) campos.efetuadoCiclos = ciclos;
+    /* limite inicial cumprido: daqui em diante vale o intervalo repetitivo */
+    const rec = it.extra && it.extra.recorrente;
+    if (rec) {
+      if (rec.horas) campos.tboHoras = rec.horas;
+      if (rec.ciclos) campos.tboCiclos = rec.ciclos;
+      const ex = Object.assign({}, it.extra); delete ex.recorrente;
+      campos.extra = ex;
+    }
     if (troca) {
       const t = val(f, 'tsnc');
       campos.pn = val(f, 'pn'); campos.ns = val(f, 'ns');
@@ -136,34 +155,41 @@
     } else if (f.elements.tsn && tsn !== null) {
       if (it.tsnBase === 'IGN') campos.tsnBase = 'IGN';
       else if (it.tsoNovo) campos.tsnBase = 0;                         // item de substituição: sai um, entra um novo
-      else if (it.tsnBase === null || it.tsnBase === undefined) campos.tsnBase = temHoras(it) ? tsn : null;
+      else if (it.tsnBase === null || it.tsnBase === undefined) campos.tsnBase = temHoras(it) && a.origem !== 'Planilha CTM' ? tsn : null;   // CTM: tempos do componente ficam no motor/hélice
       else campos.tsnBase = Math.round((it.tsnBase + (tsn - (it.efetuadoTsn ?? tsn))) * 10) / 10;
       if (!it.tsoNovo) campos.tsoNovo = false;
     }
-    return { it, a, data, tsn, troca, campos };
+    return { it, a, data, tsn, ciclos, troca, campos, rec };
   }
   AC.previas.cumprimento = async f => {
     const t = document.getElementById('cu-troca');
     if (t) t.hidden = !marcado(f, 'troca');
-    const { it, a, campos } = await montarCumprimento(f);
+    const { it, a, campos, rec } = await montarCumprimento(f);
     const box = document.getElementById('cu-previa');
     if (!campos.efetuadoData) { box.textContent = 'Informe a data do cumprimento.'; return; }
     const novo = Object.assign({}, it, campos, { validade: it.validade });
     const ctx = ctxAtual();
     const r = R.calcular(novo, a, ctx, R.utilizacaoDia(a, await D.lancamentos.todos(), ctx.ref).porDia);
-    const partes = [r.vencData ? `<b>${R.fmtData(r.vencData)}</b>` : '', r.vencTsn !== null ? `<b>${R.fmtH(r.vencTsn)} h</b> de célula` : ''].filter(Boolean);
-    box.innerHTML = partes.length ? `Próximo vencimento: ${partes.join(' ou ')}${partes.length > 1 ? ', o que ocorrer primeiro' : ''}.` : 'Este item não tem limite de horas nem de data para calcular o próximo vencimento.';
+    const de = esc(doContador(a, it));
+    const partes = [r.vencData ? `<b>${R.fmtData(r.vencData)}</b>` : '', r.vencTsn !== null ? `<b>${R.fmtH(r.vencTsn)} h</b> ${de}` : '', r.vencCiclos !== null ? `<b>${R.fmtInt(r.vencCiclos)} ciclos</b> ${de}` : ''].filter(Boolean);
+    box.innerHTML = (partes.length ? `Próximo vencimento: ${partes.join(' ou ')}${partes.length > 1 ? ', o que ocorrer primeiro' : ''}.` : 'Este item não tem limite de horas, ciclos nem data para calcular o próximo vencimento.') +
+      (rec ? `<br>Limite inicial cumprido: daqui em diante o item vence a cada <b>${intervaloRec(rec)}</b>.` : '');
   };
   AC.forms.cumprimento = async f => {
-    const { it, a, data, tsn, troca, campos } = await montarCumprimento(f);
+    const { it, a, data, tsn, ciclos, troca, campos } = await montarCumprimento(f);
     const ctx = ctxAtual();
+    const cont = R.contador(a, it.base), de = doContador(a, it);
     if (!data) throw new Error('Informe a data do cumprimento.');
     if (data > ctx.ref) throw new Error(`A data não pode ser depois de ${R.fmtData(ctx.ref)} (data de referência atual).`);
     if (f.elements.tsn) {
-      if (tsn === null) throw new Error('Informe o TSN da célula no cumprimento.');
-      if (tsn > a.tsn + 0.05) throw new Error(`O TSN informado (${R.fmtH(tsn)}) é maior que o TSN atual da célula (${R.fmtH(a.tsn)}). Lance as horas primeiro.`);
+      if (tsn === null) throw new Error(`Informe o TSN ${de} no cumprimento.`);
+      if (cont.h !== null && tsn > cont.h + 0.05) throw new Error(`O TSN informado (${R.fmtH(tsn)}) é maior que o TSN atual ${de} (${R.fmtH(cont.h)}). Lance as horas primeiro.`);
     }
-    await D.cumprimentos.registrar(it, { efetuadoData: data, efetuadoTsn: tsn, obs: campos.obs, campos, troca: troca ? { pnAntes: it.pn, nsAntes: it.ns, pnDepois: campos.pn, nsDepois: campos.ns } : null });
+    if (f.elements.ciclos) {
+      if (ciclos === null && tem(it.tboCiclos)) throw new Error(`Informe os ciclos ${de} no cumprimento.`);
+      if (ciclos !== null && cont.c !== null && ciclos > cont.c) throw new Error(`Os ciclos informados (${R.fmtInt(ciclos)}) passam dos ciclos atuais ${de} (${R.fmtInt(cont.c)}). Lance os pousos primeiro.`);
+    }
+    await D.cumprimentos.registrar(it, { efetuadoData: data, efetuadoTsn: tsn, efetuadoCiclos: ciclos, obs: campos.obs, campos, troca: troca ? { pnAntes: it.pn, nsAntes: it.ns, pnDepois: campos.pn, nsDepois: campos.ns } : null });
     U.fecharDialogo(); U.fecharFolha();
     U.aviso(`Cumprimento registrado: ${it.nome.length > 48 ? it.nome.slice(0, 46) + '…' : it.nome}`);
     await AC.redesenhar();
@@ -200,7 +226,7 @@
     const grupos = [...new Set(doMapa.map(i => i.grupo).filter(Boolean))];
     const tsnHoje = r.tsnComp === 'IGN' ? 'IGN' : r.tsnComp !== null ? R.fmtH(r.tsnComp) : '';
     U.abrirDialogo(U.moldura({
-      titulo: novo ? 'Novo item' : 'Editar item', sub: `${esc(a.matricula)} · os campos seguem as colunas do MICCA.`,
+      titulo: novo ? 'Novo item' : 'Editar item', sub: `${esc(a.matricula)} · os campos seguem as colunas do ${a.origem === 'Planilha CTM' ? 'CTM' : 'MICCA'}.`,
       form: 'item', previa: 'item',
       corpo: `<input type="hidden" name="id" value="${it.id || ''}"><input type="hidden" name="av" value="${a.id}">
       <datalist id="dl-secoes">${secoes.map(s => opt(s, s)).join('')}</datalist><datalist id="dl-grupos">${grupos.map(s => opt(s, s)).join('')}</datalist>
@@ -211,20 +237,25 @@
         ${campo('Grupo', `<input id="it-grupo" name="grupo" list="dl-grupos" value="${esc(it.grupo || '')}" placeholder="Ex.: 500 horas">`, 'c2')}
         ${campo('P/N', `<input id="it-pn" name="pn" value="${esc(it.pn || '')}">`, 'meia')}
         ${campo('N/S', `<input id="it-ns" name="ns" value="${esc(it.ns || '')}">`, 'meia')}
-        ${campo('Situação', `<select id="it-sit" name="situacao">${opt('controlado', 'Controlado (por horas e/ou data)', it.situacao === 'controlado')}${opt('na', 'N/A — não aplicável', it.situacao === 'na')}${opt('outro', 'Controlado em outro mapa/documento (**)', it.situacao === 'outro')}${opt('oc', 'Sob condição (O/C)', it.situacao === 'oc')}${opt('pendente', 'Regularizando', it.situacao === 'pendente')}${opt('nota', 'Nota (linha de texto)', it.situacao === 'nota')}</select>`, 'meia')}
+        ${campo('Situação', `<select id="it-sit" name="situacao">${opt('controlado', 'Controlado (por horas, ciclos e/ou data)', it.situacao === 'controlado')}${opt('na', 'N/A — não aplicável', it.situacao === 'na')}${opt('outro', 'Controlado em outro mapa/documento (**)', it.situacao === 'outro')}${opt('oc', 'Sob condição (O/C)', it.situacao === 'oc')}${opt('pendente', 'Regularizando', it.situacao === 'pendente')}${opt('nota', 'Nota (linha de texto)', it.situacao === 'nota')}</select>`, 'meia')}
         ${campo('Controlado em', `<select id="it-ref" name="refMapa">${opt('', 'Documento próprio (AD, boletim…)', !it.refMapa)}${opt('celula', 'Outro item da Célula', it.refMapa === 'celula')}${opt('motor', 'Mapa do Motor', it.refMapa === 'motor')}${opt('helice', 'Mapa da Hélice', it.refMapa === 'helice')}</select>`, 'meia', '', 'it-ref-c')}
         <div class="sep-form" data-grupo-lim>Limites — vence no que ocorrer primeiro</div>
+        ${campo('Conta horas e ciclos', `<select id="it-base" name="base">${opt('', 'Da célula', !it.base)}${a.mapas.filter(m => m.tipo === 'motor').map(m => opt(m.id, `Do ${m.nome}`, it.base === m.id)).join('')}</select>`, 'meia lim', 'Itens do motor (LLP, HSI) contam pelo TSN/CSN do próprio motor.')}
+        ${campo('TBO ciclos', `<input id="it-tboC" name="tboC" inputmode="numeric" value="${tem(it.tboCiclos) ? it.tboCiclos : ''}" placeholder="—">`, 'meia lim')}
         ${campo('TBO horas', `<input id="it-tboH" name="tboH" inputmode="decimal" value="${R.fmtH(it.tboHoras)}" placeholder="—">`, 'meia lim')}
         ${campoIntervalo('tbo', 'TBO data', it.tboData)}
         ${campo('TLV horas', `<input id="it-tlvH" name="tlvH" inputmode="decimal" value="${R.fmtH(it.tlvHoras)}" placeholder="—">`, 'meia lim')}
         ${campoIntervalo('tlv', 'TLV data', it.tlvData)}
         ${campo('Validade fixa (opcional)', `<input id="it-val" name="validade" type="date" value="${it.validade || ''}">`, 'meia lim', 'Para baterias, extintores, seguros: a data impressa.')}
         <div class="sep-form" data-grupo-lim>Último cumprimento</div>
-        ${campo('Data', `<input id="it-ed" name="efetuadoData" type="date" value="${it.efetuadoData || ''}" max="${ctx.ref}">`, 'meia lim')}
-        ${campo('TSN da célula', `<input id="it-et" name="efetuadoTsn" inputmode="decimal" value="${R.fmtH(it.efetuadoTsn)}" placeholder="—">`, 'meia lim')}
+        ${campo('Data', `<input id="it-ed" name="efetuadoData" type="date" value="${it.efetuadoData || ''}" max="${ctx.ref}">`, 'c2 lim')}
+        ${campo('TSN do contador', `<input id="it-et" name="efetuadoTsn" inputmode="decimal" value="${R.fmtH(it.efetuadoTsn)}" placeholder="—">`, 'c2 lim', 'Célula ou motor, conforme o campo acima.')}
+        ${campo('Ciclos do contador', `<input id="it-ec" name="efetuadoCiclos" inputmode="numeric" value="${tem(it.efetuadoCiclos) ? it.efetuadoCiclos : ''}" placeholder="—">`, 'c2 lim')}
         ${campo('TSN do componente hoje', `<input id="it-tsnc" name="tsnc" value="${esc(tsnHoje)}" placeholder="N/A">`, 'meia lim', 'Número, IGN (ignorado) ou vazio (N/A).')}
         <label class="alternar meia lim" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="tsoNovo"${it.tsoNovo ? ' checked' : ''}>TSO = NOVO (instalado novo)</label>
         ${campo('OBS / referência', `<textarea id="it-obs" name="obs" rows="2">${esc(it.obs || '')}</textarea>`, 'c6')}
+        ${campo('ATA / manual', `<input id="it-ata" name="ref" value="${esc((it.extra && it.extra.ref) || '')}" placeholder="Ex.: 05-20-00">`, 'c2')}
+        ${campo('Serviço', `<input id="it-serv" name="servico" value="${esc((it.extra && it.extra.servico) || '')}" placeholder="Ex.: Inspeção, Substituição, Teste funcional">`, 'c4')}
         ${a.mapas.find(m => m.id === it.mapa)?.tipo !== 'celula' ? `<label class="alternar" style="grid-column:1/-1"><input type="checkbox" name="principal"${it.principal ? ' checked' : ''}>Item principal do mapa (motor/hélice mostrado no painel da aeronave)</label>` : ''}
       </div>`,
       rodape: `<button type="button" class="botao" data-acao="fecharDialogo">Cancelar</button><button type="submit" class="botao primario">${ic('ok')}${novo ? 'Cadastrar item' : 'Salvar item'}</button>`
@@ -245,19 +276,26 @@
     const iv = p => { const n = R.lerNumero(val(f, p + 'N')); return n ? `${Math.round(n)}${val(f, p + 'U')}` : ''; };
     const num = n => { const t = val(f, n); if (!t) return null; const v = R.lerNumero(t); if (v === null) throw new Error(`Valor inválido: "${t}". Use números como 1574,9.`); return v; };
     const et = num('efetuadoTsn');
+    const base = val(f, 'base') || null;
+    const cont = R.contador(a, base), de = doContador(a, { base });
     const tsnTxt = val(f, 'tsnc');
     let tsnBase = null;
     if (/^ign/i.test(tsnTxt)) tsnBase = 'IGN';
-    else if (tsnTxt) { const v = num('tsnc'); tsnBase = et !== null ? Math.round((v - (a.tsn - et)) * 10) / 10 : v; }
+    else if (tsnTxt) { const v = num('tsnc'); tsnBase = et !== null && cont.h !== null ? Math.round((v - (cont.h - et)) * 10) / 10 : v; }
+    const inteiro = n => { const v = num(n); return v === null ? null : Math.round(v); };
+    const extra = Object.assign({}, antigo.extra || {});
+    for (const k of ['ref', 'servico']) { if (val(f, k)) extra[k] = val(f, k); else delete extra[k]; }
     const item = Object.assign({}, antigo, {
       aeronaveId: a.id, mapa: val(f, 'mapa'), secao: val(f, 'secao'), grupo: val(f, 'grupo'), nome, pn: val(f, 'pn'), ns: val(f, 'ns'),
       situacao: val(f, 'situacao'), refMapa: val(f, 'situacao') === 'outro' ? (val(f, 'refMapa') || null) : null,
       tboHoras: num('tboH'), tboData: iv('tbo'), tlvHoras: num('tlvH'), tlvData: iv('tlv'),
       validade: val(f, 'validade') || null, validadeMes: val(f, 'validade') && antigo.validade === val(f, 'validade') ? !!antigo.validadeMes : false,
       efetuadoData: val(f, 'efetuadoData') || null, efetuadoMes: val(f, 'efetuadoData') && antigo.efetuadoData === val(f, 'efetuadoData') ? !!antigo.efetuadoMes : false,
-      efetuadoTsn: et, tsnBase, tsoNovo: marcado(f, 'tsoNovo'), obs: val(f, 'obs'), principal: marcado(f, 'principal')
+      efetuadoTsn: et, tsnBase, tsoNovo: marcado(f, 'tsoNovo'), obs: val(f, 'obs'), principal: marcado(f, 'principal'),
+      base, tboCiclos: inteiro('tboC'), efetuadoCiclos: inteiro('efetuadoCiclos'), extra: Object.keys(extra).length ? extra : null
     });
-    if (et !== null && et > a.tsn + 0.05) throw new Error(`O TSN do último cumprimento (${R.fmtH(et)}) é maior que o TSN atual da célula (${R.fmtH(a.tsn)}).`);
+    if (et !== null && cont.h !== null && et > cont.h + 0.05) throw new Error(`O TSN do último cumprimento (${R.fmtH(et)}) é maior que o TSN atual ${de} (${R.fmtH(cont.h)}).`);
+    if (item.efetuadoCiclos !== null && cont.c !== null && item.efetuadoCiclos > cont.c) throw new Error(`Os ciclos do último cumprimento (${R.fmtInt(item.efetuadoCiclos)}) passam dos ciclos atuais ${de} (${R.fmtInt(cont.c)}).`);
     if (antigo.mapa && antigo.mapa !== item.mapa) item.ordem = null;
     if (item.principal) {
       const outros = (await D.itens.daAeronave(a.id)).filter(i => i.mapa === item.mapa && i.principal && i.id !== item.id);
@@ -271,7 +309,7 @@
   };
   async function novoItem() {
     const at = exigirAeronaveAtual();
-    const mapa = at.aba === 'historico' ? at.a.mapas[0].id : at.aba;
+    const mapa = at.a.mapas.some(m => m.id === at.aba) ? at.aba : at.a.mapas[0].id;   // Histórico e Programa não são mapas
     const ultimo = at.itens.filter(i => i.mapa === mapa).sort((x, y) => y.ordem - x.ordem)[0];
     await formItem({ aeronaveId: at.a.id, mapa, situacao: 'controlado', secao: ultimo?.secao || '', grupo: ultimo?.grupo || '', tsnBase: null, efetuadoTsn: null }, at.a);
   }
@@ -290,12 +328,18 @@
   }
 
   /* =================== AERONAVE (nova / editar) =================== */
-  function camposMapa(m, i) {
+  /* tempos = mostra TSN/CSN/TSO/CSO do componente (CTM); no MICCA eles vêm do item principal do mapa */
+  function camposMapa(m, i, tempos, a) {
+    const c = tempos ? (a && R.componente(a, m)) || m : {};
+    const n = (k, rot, h) => campo(rot, `<input id="m${i}${k}" name="m${i}${k}" inputmode="${h ? 'decimal' : 'numeric'}" value="${tem(c[k]) ? (h ? R.fmtH(c[k]) : c[k]) : ''}" placeholder="—">`, 'c1');
     return `<div class="sep-form">${esc(m.nome)}</div>
       <input type="hidden" name="m${i}id" value="${esc(m.id)}">
-      ${campo('Fabricante', `<input id="m${i}fab" name="m${i}fab" value="${esc(m.fabricante || '')}" placeholder="${m.tipo === 'motor' ? 'Ex.: Lycoming' : 'Ex.: Hartzell'}">`, 'c2')}
+      ${campo('Fabricante', `<input id="m${i}fab" name="m${i}fab" value="${esc(m.fabricante || '')}" placeholder="${m.tipo === 'motor' ? 'Ex.: Pratt & Whitney' : 'Ex.: Hartzell'}">`, 'c2')}
       ${campo('Modelo', `<input id="m${i}mod" name="m${i}mod" value="${esc(m.modelo || '')}">`, 'c2')}
-      ${campo('S/N', `<input id="m${i}sn" name="m${i}sn" value="${esc(m.sn || '')}">`, 'c2')}`;
+      ${campo('S/N', `<input id="m${i}sn" name="m${i}sn" value="${esc(m.sn || '')}">`, 'c2')}
+      ${tempos ? `${n('tsn', 'TSN', true)}${n('csn', 'CSN')}${n('tso', 'TSO', true)}${n('cso', 'CSO')}
+      ${campo('Última revisão', `<input id="m${i}rev" name="m${i}rev" value="${esc(m.ultRev || '')}" placeholder="Data ou TSN">`, 'c2')}
+      ${campo('Observação', `<input id="m${i}obs" name="m${i}obs" value="${esc(m.obs || '')}" placeholder="Ex.: TBO 3.600 h · HSI 1.800 h">`, 'c6')}` : ''}`;
   }
   async function formAeronave(a, copiarDe) {
     const novo = !a.id;
@@ -303,9 +347,10 @@
     const todos = await D.itens.todos();
     const ctx = ctxAtual();
     const contaItens = id => todos.filter(i => i.aeronaveId === id).length;
+    const temPrincipal = m => todos.some(i => i.aeronaveId === a.id && i.mapa === m.id && i.principal);
     U.abrirDialogo(U.moldura({
       titulo: novo ? 'Nova aeronave' : `Editar ${esc(a.matricula)}`,
-      sub: novo ? 'Copie a estrutura de uma aeronave do mesmo modelo e só preencha as datas — os ~150 itens já vêm prontos.' : 'Dados do cabeçalho do MICCA.',
+      sub: novo ? 'Copie a estrutura de uma aeronave do mesmo modelo e só preencha as datas — os ~150 itens já vêm prontos.' : a.origem === 'Planilha CTM' ? 'Dados da aeronave, dos motores e das hélices. Tempos dos motores e hélices valem para hoje.' : 'Dados do cabeçalho do MICCA.',
       form: 'aeronave', previa: 'aeronave',
       corpo: `<input type="hidden" name="id" value="${a.id || ''}"><div class="form-grade">
         ${campo('Matrícula', `<input id="av-mat" name="matricula" value="${esc(a.matricula || '')}" placeholder="PR-XXX" required style="text-transform:uppercase">`, 'c2')}
@@ -315,16 +360,17 @@
         ${campo('Ano de fabricação', `<input id="av-ano" name="ano" inputmode="numeric" value="${esc(a.ano || '')}">`, 'c2')}
         ${campo('Utilização média (h/mês)', `<input id="av-util" name="util" inputmode="decimal" value="${R.fmtH(a.utilMensal ?? 20)}">`, 'c2', 'Usada na previsão até os lançamentos de horas assumirem.')}
         ${campo('TSN da célula', `<input id="av-tsn" name="tsn" inputmode="decimal" value="${R.fmtH(a.tsn ?? 0)}">`, 'c2')}
+        ${campo('Ciclos da célula (CSN)', `<input id="av-cic" name="ciclos" inputmode="numeric" value="${tem(a.ciclos) ? a.ciclos : ''}" placeholder="—">`, 'c2', 'Somam sozinhos com os pousos lançados.')}
         ${campo('TSO da célula', `<input id="av-tso" name="tso" inputmode="decimal" value="${R.fmtH(a.tso)}" placeholder="N/A">`, 'c2')}
         ${campo('Posição do TSN em', `<input id="av-pos" name="posicao" type="date" value="${a.posicaoData || ctx.ref}">`, 'c2')}
-        ${campo('Manual de referência', `<input id="av-man" name="manual" value="${esc(a.manualRef || '')}" placeholder="Ex.: SM P/N 761-876">`, 'c4')}
+        ${campo('Manual de referência', `<input id="av-man" name="manual" value="${esc(a.manualRef || '')}" placeholder="Ex.: SM P/N 761-876">`, 'c2')}
         ${campo('Última revisão', `<input id="av-rev" name="revisao" type="date" value="${a.manualRev || ''}">`, 'c2')}
         ${novo ? `<div class="sep-form">Configuração e itens</div>
           <div class="campo c2"><span class="rot">Motores</span><div class="opcoes-radio"><label><input type="radio" name="motores" value="1" checked>Mono</label><label><input type="radio" name="motores" value="2">Bimotor</label></div></div>
           <label class="alternar c2" style="align-self:end;padding-bottom:10px;grid-column:span 2"><input type="checkbox" name="helice" checked>Possui hélice</label>
           ${campo('Copiar a estrutura de', `<select id="av-copiar" name="copiar">${opt('', 'Nenhuma — começar vazio', !copiarDe)}${avs.map(x => opt(x.id, `${x.matricula} (${x.modelo}) — ${contaItens(x.id)} itens`, x.id === copiarDe)).join('')}</select>`, 'c6', 'Copia nomenclatura, P/N, limites e aplicabilidade. N/S e datas de cumprimento ficam em branco para você preencher.')}
           <div id="av-mapas" class="form-grade" style="grid-column:1/-1"></div>`
-        : a.mapas.filter(m => m.tipo !== 'celula').map(camposMapa).join('')}
+        : a.mapas.filter(m => m.tipo === 'motor' || m.tipo === 'helice').map((m, i) => camposMapa(m, i, !temPrincipal(m), a)).join('')}
       </div>`,
       rodape: `${!novo ? `<button type="button" class="botao perigo esq" data-acao="excluirAeronave" data-id="${a.id}">${ic('lixo')}Excluir aeronave</button>` : ''}<button type="button" class="botao" data-acao="fecharDialogo">Cancelar</button><button type="submit" class="botao primario">${ic('ok')}${novo ? 'Cadastrar aeronave' : 'Salvar'}</button>`
     }), 'largo');
@@ -349,7 +395,7 @@
     const guardados = {};
     box.querySelectorAll('input').forEach(i => { guardados[i.name] = i.value; });
     box.dataset.chave = chaveAtual;
-    box.innerHTML = mapas.map(camposMapa).join('');
+    box.innerHTML = mapas.map((m, i) => camposMapa(m, i, true)).join('');
     box.querySelectorAll('input').forEach(i => { if (guardados[i.name] && i.type !== 'hidden') i.value = guardados[i.name]; });
   };
   AC.forms.aeronave = async f => {
@@ -359,17 +405,29 @@
     if (!/^[A-Z0-9]{1,3}-?[A-Z0-9]{2,5}$/.test(matricula)) throw new Error('Informe a matrícula no formato PR-XXX.');
     const tsn = R.lerNumero(val(f, 'tsn'));
     if (tsn === null || tsn < 0) throw new Error('Informe o TSN da célula (pode ser 0,0).');
+    const cicTxt = val(f, 'ciclos'), cic = cicTxt ? R.lerNumero(cicTxt) : null;
+    if (cicTxt && (cic === null || cic < 0)) throw new Error('Os ciclos da célula precisam ser um número inteiro.');
+    const ciclos = cic === null ? null : Math.round(cic);
     const mapas = antigo ? antigo.mapas.map(m => Object.assign({}, m)) : mapasNovos(f);
     mapas.forEach(m => {
       const i = [...f.querySelectorAll('input[name$="id"]')].find(x => /^m\d+id$/.test(x.name) && x.value === m.id);
       if (!i) return;
       const k = i.name.replace('id', '');
       m.fabricante = val(f, k + 'fab'); m.modelo = val(f, k + 'mod'); m.sn = val(f, k + 'sn');
+      if (!f.elements[k + 'tsn']) return;
+      /* os tempos digitados valem "hoje": gravam junto com a posição atual da célula */
+      for (const [c, h] of [['tsn', 1], ['csn', 0], ['tso', 1], ['cso', 0]]) {
+        const t = val(f, k + c), v = t ? R.lerNumero(t) : null;
+        if (t && (v === null || v < 0)) throw new Error(`${m.nome}: valor inválido em ${c.toUpperCase()} ("${t}").`);
+        m[c] = v === null ? null : h ? Math.round(v * 10) / 10 : Math.round(v);
+      }
+      m.refTsn = tsn; m.refCiclos = ciclos;
+      m.ultRev = val(f, k + 'rev'); m.obs = val(f, k + 'obs');
     });
     const a = Object.assign({}, antigo || { ciclos: null, demo: false }, {
       id: id || undefined, matricula, fabricante: val(f, 'fabricante').toUpperCase(), modelo: val(f, 'modelo').toUpperCase(), sn: val(f, 'sn'),
       ano: R.lerNumero(val(f, 'ano')) || '', tsn, tso: R.lerNumero(val(f, 'tso')), posicaoData: val(f, 'posicao') || ctxAtual().ref,
-      utilMensal: R.lerNumero(val(f, 'util')) ?? 0, manualRef: val(f, 'manual'), manualRev: val(f, 'revisao') || '', mapas
+      utilMensal: R.lerNumero(val(f, 'util')) ?? 0, manualRef: val(f, 'manual'), manualRev: val(f, 'revisao') || '', mapas, ciclos
     });
     const salvo = await D.aeronaves.salvar(a);
     const itensAv = await D.itens.daAeronave(salvo.id);
@@ -421,7 +479,7 @@
   /* =================== PLANILHA =================== */
   async function exportarCsv() {
     const at = exigirAeronaveAtual();
-    const mapa = at.aba === 'historico' ? at.a.mapas[0].id : at.aba;
+    const mapa = at.a.mapas.some(m => m.id === at.aba) ? at.aba : at.a.mapas[0].id;   // Histórico e Programa não são mapas
     const ctx = ctxAtual();
     const txt = AC.planilha.exportarMapa(at.a, at.itens, mapa, ctx, at.s.util.porDia);
     const nome = at.a.mapas.find(m => m.id === mapa).nome;
@@ -458,17 +516,17 @@
   }
   function importarCsv() {
     const at = exigirAeronaveAtual();
-    const mapa = at.aba === 'historico' ? at.a.mapas[0].id : at.aba;
+    const mapa = at.a.mapas.some(m => m.id === at.aba) ? at.aba : at.a.mapas[0].id;   // Histórico e Programa não são mapas
     escolherArquivo({
       titulo: 'Importar planilha', sub: `Para ${esc(at.a.matricula)}. Você confere tudo antes de gravar.`,
-      dica: 'Dica: o arquivo de “Exportar” é o modelo completo. Planilha com várias abas (Célula, Motor, Hélice) entra de uma vez.',
+      dica: 'Dica: o arquivo de “Exportar” é o modelo completo. Planilha com várias abas (Célula, Motor, Hélice) entra de uma vez. A planilha CTM (Resumo + abas de Célula, Motores, Hélices e ADs) é reconhecida sozinha.',
       abrir: arq => abrirConferencia(arq, at.a.id, mapa)
     });
   }
   function importarFrota() {
     escolherArquivo({
       titulo: 'Importar frota', sub: 'Itens de várias aeronaves numa planilha só, separados pela coluna Matrícula. Você confere tudo antes de gravar.',
-      dica: 'Aeronave que ainda não existe é criada junto (monomotor: Célula, Motor e Hélice — bimotor, cadastre antes). Uma aba “Aeronaves” com Matrícula, Modelo, TSN e Data da posição já preenche os dados delas; sem ela, você informa na conferência.',
+      dica: 'Planilha CTM (Resumo + abas de Célula, Motores, Hélices e ADs) é reconhecida sozinha: cria a aeronave bimotor com motores, hélices e a aba Programa. Nas outras, aeronave que ainda não existe é criada junto (monomotor: Célula, Motor e Hélice — bimotor, cadastre antes). Uma aba “Aeronaves” com Matrícula, Modelo, TSN e Data da posição já preenche os dados delas; sem ela, você informa na conferência.',
       abrir: arq => abrirConferencia(arq, null, 'celula')
     });
   }
@@ -478,6 +536,7 @@
     const a = frota ? null : await D.aeronaves.obter(avId);
     let abas = (await P.abrir(arq)).filter(x => x.linhas.some(l => l.some(c => String(c ?? '').trim())));
     if (!abas.length) throw new Error('A planilha está vazia.');
+    if (AC.ctm && AC.ctm.reconhecer(abas)) return abrirCtm(arq, abas, a);
     const dadosAv = new Map();
     let abaAv = null;
     if (frota) {
@@ -500,6 +559,55 @@
     recalcular();
     desenharConferencia(true);
   }
+  /* ---- planilha CTM (Resumo + abas de itens + abas de consulta): uma aeronave inteira de uma vez.
+     A aeronave sai do Resumo: a cadastrada com a mesma matrícula é atualizada (só completa o que está vazio,
+     o TSN dela não muda); se não existe, é criada ao aplicar. As abas de consulta viram a aba Programa. ---- */
+  const PRESENTES_CTM = new Set(['mapa', 'secao', 'grupo', 'nome', 'pn', 'ns', 'tboData', 'tboHoras', 'tboCiclos', 'efetuadoData', 'efetuadoTsn', 'efetuadoCiclos', 'situacao', 'obs', 'base', 'extra']);
+  const vazioC = v => v === null || v === undefined || v === '';
+  async function abrirCtm(arq, abas, aAtual) {
+    const P = AC.planilha, ctx = ctxAtual();
+    const lido = AC.ctm.ler(abas);
+    const mat = P.normalizarMatricula(lido.aeronave.matricula || '');
+    if (!mat) throw new Error('Não achei a matrícula no Resumo da planilha CTM.');
+    if (aAtual && P.chave(aAtual.matricula) !== P.chave(mat)) throw new Error(`Esta planilha é da ${mat}, não da ${aAtual.matricula}. Importe pelo Painel (Importar frota) ou abra a ${mat}.`);
+    const cadastrada = aAtual || (await D.aeronaves.listar()).find(x => P.chave(x.matricula) === P.chave(mat));
+    let alvo, antes = null, mudouAv = false;
+    if (!cadastrada) {
+      alvo = Object.assign({ id: D.novoId(), demo: false }, lido.aeronave, { matricula: mat, posicaoData: lido.aeronave.posicaoData || ctx.ref, tsn: lido.aeronave.tsn ?? 0 });
+    } else {
+      antes = JSON.parse(JSON.stringify(cadastrada));
+      alvo = JSON.parse(JSON.stringify(cadastrada));
+      for (const k of ['fabricante', 'modelo', 'sn', 'ano', 'manualRef']) if (vazioC(alvo[k]) && !vazioC(lido.aeronave[k])) { alvo[k] = lido.aeronave[k]; mudouAv = true; }
+      if (vazioC(alvo.ciclos) && !vazioC(lido.aeronave.ciclos) && Number(alvo.tsn) === Number(lido.aeronave.tsn)) { alvo.ciclos = lido.aeronave.ciclos; mudouAv = true; }
+      for (const m of lido.aeronave.mapas) {
+        const ex = alvo.mapas.find(x => x.id === m.id);
+        if (!ex) { alvo.mapas.push(m); mudouAv = true; continue; }
+        if (m.tipo !== 'motor' && m.tipo !== 'helice') continue;
+        for (const k of ['fabricante', 'modelo', 'sn', 'ultRev', 'obs']) if (vazioC(ex[k]) && !vazioC(m[k])) { ex[k] = m[k]; mudouAv = true; }
+        const tempos = ['tsn', 'csn', 'tso', 'cso'];
+        if (tempos.every(k => vazioC(ex[k])) && tempos.some(k => !vazioC(m[k]))) { tempos.forEach(k => { ex[k] = m[k]; }); ex.refTsn = m.refTsn; ex.refCiclos = m.refCiclos; mudouAv = true; }
+      }
+      if (lido.tabelas.length && JSON.stringify(alvo.tabelas || []) !== JSON.stringify(lido.tabelas)) { alvo.tabelas = lido.tabelas; mudouAv = true; }
+    }
+    imp = {
+      frota: false, arquivo: arq.name, a: alvo, todas: cadastrada ? [alvo] : [], novas: cadastrada ? new Map() : new Map([[P.chave(mat), alvo]]),
+      dadosAv: new Map(), abaAv: null, opcoesMapa: [], abas: [],
+      filtro: 'todos', filtroAv: '', desmarcados: new Set(), utilPor: {}, lancs: await D.lancamentos.todos(),
+      existentes: cadastrada ? JSON.parse(JSON.stringify(await D.itens.daAeronave(cadastrada.id))) : [],
+      ctm: { lido, nova: !cadastrada, antes, mudouAv }
+    };
+    recalcular();
+    desenharConferencia(true);
+  }
+  function quadroCtm() {
+    const c = imp.ctm, nT = c.lido.tabelas.length;
+    return `<div class="cf-abas"><div class="cf-aba cf-ctm">
+      <div class="cf-aba-cab"><b>Planilha CTM · ${esc(imp.a.matricula)}</b><span>${esc([imp.a.fabricante, imp.a.modelo, imp.a.sn && 'S/N ' + imp.a.sn].filter(Boolean).join(' · '))}</span></div>
+      <ul class="cf-ctm-lista">${c.lido.abas.map(x => `<li><b>${esc(x.nome)}</b><span>${esc(x.destino)}</span>${x.n ? `<em>${plural(x.n, 'item', 'itens')}</em>` : ''}</li>`).join('')}</ul>
+      <p class="cf-ctm-nota">${c.nova ? `A ${esc(imp.a.matricula)} ainda não existe: é criada ao aplicar, com motores, hélices${nT ? ' e a aba Programa' : ''}.`
+        : `Dados da aeronave, motores e hélices: só completa o que está vazio — o TSN e os ciclos lançados não mudam.${nT ? ` A aba Programa é ${(c.antes.tabelas || []).length ? 'substituída pela' : 'preenchida com a'} da planilha (${plural(nT, 'tabela', 'tabelas')}).` : ''}`}</p>
+    </div></div>`;
+  }
   /* importar frota: matrícula da linha → aeronave cadastrada, ou nova (só é criada ao aplicar) */
   function aeronaveDaLinha(txt) {
     const P = AC.planilha, m = P.normalizarMatricula(txt);
@@ -521,6 +629,12 @@
   const semPosicao = a => a.tsn === null || a.tsn === undefined || !a.posicaoData;
 
   function recalcular() {
+    if (imp.ctm) {
+      imp.erros = imp.ctm.lido.avisos.slice();
+      const entrada = imp.ctm.lido.itens.map(x => ({ it: Object.assign({}, x.it, { aeronaveId: imp.a.id }), linha: x.linha, aba: x.aba, presentes: PRESENTES_CTM }));
+      imp.linhas = AC.planilha.conferir(entrada, imp.existentes);
+      return;
+    }
     const entrada = [];
     imp.erros = [];
     imp.abas.forEach(ab => {
@@ -539,19 +653,24 @@
     if (typeof v === 'boolean') return v ? 'Sim' : 'Não';
     if (campo === 'situacao') return AC.planilha.SIT_TXT[v] || v;
     if (campo === 'refMapa') return AC.planilha.TIPO_TXT[v] || v;
+    if (campo === 'base') return (AC.ctm && AC.ctm.MAPAS.find(m => m.id === v)?.nome) || v;
+    if (campo === 'tboCiclos' || campo === 'efetuadoCiclos') return R.fmtInt(Number(v));
+    if (typeof v === 'object') return [v.ref, v.servico, v.recorrente && 'limite inicial'].filter(Boolean).join(' · ') || 'referências';
     if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return R.fmtData(v);
     if (typeof v === 'number') return R.fmtH(v);
     if (/^\d+[dma]$/.test(v)) return R.intervaloTxt(R.lerIntervalo(v));
     return String(v);
   };
-  function controleTxt(it) {
+  function controleTxt(it, a) {
     const p = [];
     if (it.tboHoras !== null && it.tboHoras !== undefined) p.push(`TBO ${R.fmtH(it.tboHoras)} h`);
+    if (tem(it.tboCiclos)) p.push(`TBO ${R.fmtInt(Number(it.tboCiclos))} ciclos`);
     if (it.tboData) p.push(`TBO ${R.intervaloTxt(R.lerIntervalo(it.tboData))}`);
     if (it.tlvHoras !== null && it.tlvHoras !== undefined) p.push(`TLV ${R.fmtH(it.tlvHoras)} h`);
     if (it.tlvData) p.push(`TLV ${R.intervaloTxt(R.lerIntervalo(it.tlvData))}`);
     if (it.validade) p.push(`Validade ${R.fmtData(it.validade, it.validadeMes)}`);
-    return p.join(' · ') || '—';
+    if (p.length && a && R.nomeBase(a, it.base)) p.push(`conta no ${R.nomeBase(a, it.base)}`);
+    return p.join(' · ') || (it.situacao === 'oc' ? 'Sob condição' : it.situacao === 'na' ? 'N/A' : '—');
   }
   function linhaConferencia(l, ctx) {
     const it = l.it, a = aeronaveDe(it.aeronaveId);
@@ -561,7 +680,7 @@
     else {
       if (!(a.id in imp.utilPor)) imp.utilPor[a.id] = R.utilizacaoDia(a, imp.lancs, ctx.ref).porDia;
       const r = R.calcular(it, a, ctx, imp.utilPor[a.id]);
-      venc = [r.vencData ? R.fmtData(r.vencData) : '', r.vencTsn !== null ? `${R.fmtH(r.vencTsn)} h` : ''].filter(Boolean).join(' · ') || '—';
+      venc = [r.vencData ? R.fmtData(r.vencData) : '', r.vencTsn !== null ? `${R.fmtH(r.vencTsn)} h` : '', r.vencCiclos !== null ? `${R.fmtInt(r.vencCiclos)} ciclos` : ''].filter(Boolean).join(' · ') || '—';
       etiq = U.etiqueta(r.situacao);
     }
     const pode = l.status === 'novo' || l.status === 'atualiza';
@@ -571,7 +690,7 @@
       <td><span class="cf-selo cf-${l.status}">${ST_IMP[l.status]}</span><small class="cf-lin">linha ${l.linha}</small></td>
       <td><b class="cf-nome">${esc(it.nome)}</b><small>${esc([imp.frota ? a.matricula : '', mapa, it.secao, it.grupo].filter(Boolean).join(' · '))}</small>${mud}</td>
       <td class="cf-pn">${esc(it.pn || '—')}<small>${it.ns ? 'N/S ' + esc(it.ns) : ''}</small></td>
-      <td>${esc(controleTxt(it))}</td>
+      <td>${esc(controleTxt(it, a))}</td>
       <td><span class="cf-venc">${esc(venc)}</span>${etiq}</td>
     </tr>`;
   }
@@ -614,19 +733,19 @@
     }).join('');
     const filtroAv = imp.frota && Object.keys(porAv).length > 1 ? `<select class="cf-filtro-av" data-cf-filtro-av aria-label="Filtrar por aeronave">${opt('', 'Todas as aeronaves', !imp.filtroAv)}${Object.keys(porAv).map(aeronaveDe).sort((x, y) => x.matricula.localeCompare(y.matricula)).map(x => opt(x.id, `${x.matricula} (${porAv[x.id]})`, imp.filtroAv === x.id)).join('')}</select>` : '';
     const corpoTabela = f === 'problemas'
-      ? `<ul class="cf-problemas">${imp.erros.map(e => `<li>${ic('alerta')}${esc(e)}</li>`).join('')}${L.filter(l => l.status === 'repetida').map(l => `<li>${ic('alerta')}${imp.abas.length > 1 ? esc(l.aba) + ' · ' : ''}Linha ${l.linha}: ${esc(l.it.nome)} repete a linha ${l.igualA} (mesmo nome, P/N e N/S) — fica de fora.</li>`).join('')}${nProb ? '' : '<li class="ok">Nenhum problema encontrado.</li>'}</ul>`
+      ? `<ul class="cf-problemas">${imp.erros.map(e => `<li>${ic('alerta')}${esc(e)}</li>`).join('')}${L.filter(l => l.status === 'repetida').map(l => `<li>${ic('alerta')}${imp.ctm || imp.abas.length > 1 ? esc(l.aba) + ' · ' : ''}Linha ${l.linha}: ${esc(l.it.nome)} repete a linha ${l.igualA} (mesmo nome, P/N e N/S) — fica de fora.</li>`).join('')}${nProb ? '' : '<li class="ok">Nenhum problema encontrado.</li>'}</ul>`
       : vis.length ? `<div class="cf-rolagem"><table class="cf-tabela"><thead><tr><th class="cf-marca">${vis.some(l => l.status === 'novo' || l.status === 'atualiza') ? `<input type="checkbox" data-cf-todos aria-label="Marcar todos" checked>` : ''}</th><th>Importação</th><th>Item</th><th>P/N · N/S</th><th>Controle</th><th>Vencimento</th></tr></thead>
           <tbody>${vis.slice(0, LIMITE_LINHAS).map(l => linhaConferencia(l, ctx)).join('')}</tbody></table></div>
           ${vis.length > LIMITE_LINHAS ? `<p class="cf-mais">Mostrando ${LIMITE_LINHAS} de ${vis.length} linhas — ${imp.frota ? 'escolha uma aeronave ou um filtro' : 'use os filtros'} para ver o resto. Todas entram ao aplicar.</p>` : ''}`
         : `<div class="vazio-bloco"><strong>Nada aqui</strong>Nenhuma linha neste filtro.</div>`;
     const qtd = aplicaveis().length;
     const html = U.moldura({
-      titulo: imp.frota ? 'Conferir importação da frota' : 'Conferir importação',
+      titulo: imp.frota ? 'Conferir importação da frota' : imp.ctm ? 'Conferir planilha CTM' : 'Conferir importação',
       sub: `${esc(imp.arquivo)} → ${imp.frota ? plural(Object.keys(porAv).length, 'aeronave', 'aeronaves') : esc(imp.a.matricula)}. Nada foi gravado ainda: confira e aplique.`, form: 'conferencia',
-      corpo: `${imp.frota ? quadroAeronaves(porAv) : ''}<div class="cf-abas">${abas}</div>
+      corpo: `${imp.frota || (imp.ctm && imp.ctm.nova) ? quadroAeronaves(porAv) : ''}${imp.ctm ? quadroCtm() : `<div class="cf-abas">${abas}</div>`}
         <div class="cf-filtros"><div class="segmentos" role="group" aria-label="Filtrar linhas">${seg('todos', 'Todos', n.novo + n.atualiza + n.igual)}${seg('novo', 'Novos', n.novo)}${seg('atualiza', 'Atualizam', n.atualiza)}${seg('igual', 'Iguais', n.igual)}${seg('problemas', 'Problemas', nProb, nProb ? 'n-venc' : '')}</div>${filtroAv}</div>
         ${corpoTabela}`,
-      rodape: `<span class="esq cf-nota">${imp.frota ? 'Aeronaves novas e itens são gravados juntos ao aplicar.' : 'Itens iguais não mudam nada. Os que já existem mantêm o histórico.'}</span>
+      rodape: `<span class="esq cf-nota">${imp.frota || (imp.ctm && imp.ctm.nova) ? 'Aeronaves novas e itens são gravados juntos ao aplicar.' : 'Itens iguais não mudam nada. Os que já existem mantêm o histórico.'}</span>
         <button type="button" class="botao" data-acao="fecharDialogo">Cancelar</button>
         <button type="submit" class="botao primario" id="cf-aplicar"${qtd ? '' : ' disabled'}>${ic('ok')}Aplicar ${plural(qtd, 'item', 'itens')}</button>`
     });
@@ -677,6 +796,15 @@
       else { atualizados.push(l.it); antes.push(l.antes); }
     });
     if (novas.length) await D.aeronaves.salvarVarias(novas);   // ids fixos: se os itens falharem, aplicar de novo não duplica
+    let ctm = null;
+    if (imp.ctm && !imp.ctm.nova && imp.ctm.mudouAv) {
+      /* parte do registro de agora (horas lançadas durante a conferência não se perdem) e só traz o que o CTM completou */
+      const agora = await D.aeronaves.obter(imp.a.id);
+      const depois = Object.assign({}, agora, ['fabricante', 'modelo', 'sn', 'ano', 'manualRef', 'mapas', 'tabelas'].reduce((o, k) => (o[k] = imp.a[k], o), {}));
+      if (vazioC(agora.ciclos) && !vazioC(imp.a.ciclos)) depois.ciclos = imp.a.ciclos;
+      ctm = { depois, antes: agora };
+      await D.aeronaves.salvar(depois);
+    }              // mapas novos (ex.: ADs), dados vazios de motores/hélices e a aba Programa
     await D.itens.trocar([], novos.concat(atualizados));
     const idsNovas = new Set(novas.map(x => x.id));
     const titulo = imp.frota ? 'Frota' : imp.a.matricula;
@@ -685,6 +813,7 @@
     const partes = [novas.length && plural(novas.length, 'aeronave nova', 'aeronaves novas'), novos.length && plural(novos.length, 'item novo', 'itens novos'), atualizados.length && plural(atualizados.length, 'atualizado', 'atualizados')].filter(Boolean);
     U.aviso(`${titulo}: ${juntar(partes)}.`, { acao: { rotulo: 'Desfazer', fn: async () => {
       for (const x of novas) await D.aeronaves.excluir(x.id);   // os itens delas saem junto
+      if (ctm) await D.aeronaves.salvar(ctm.antes);
       await D.itens.trocar(novos.filter(i => !idsNovas.has(i.aeronaveId)).map(i => i.id), antes);
       U.aviso('Importação desfeita.'); await AC.redesenhar();
     } } });
