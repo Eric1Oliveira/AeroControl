@@ -190,26 +190,36 @@
   }
 
   /* ---------- histórico ---------- */
+  /* uma linha do histórico de cumprimentos (na folha do item e na aba Histórico) */
+  const tempos = l => `${tem(l.tsn) ? ` · TSN ${R.fmtH(l.tsn)}` : ''}${tem(l.ciclos) ? ` · CSN ${R.fmtInt(l.ciclos)}` : ''}`;
+  const trocaTxt = t => !t ? '' : t.nsAntes || t.pnAntes ? `Troca: N/S ${esc(t.nsAntes || '—')} → ${esc(t.nsDepois || '—')}` : `Instalado P/N ${esc(t.pnDepois || '—')}, N/S ${esc(t.nsDepois || '—')}`;
+  function valeuAte(l, a, ctx) {
+    const v = R.validadeDe(l, a, ctx);
+    const p = [v.data ? R.fmtData(v.data) : '', v.tsn !== null ? `TSN ${R.fmtH(v.tsn)}` : '', v.ciclos !== null ? `CSN ${R.fmtInt(v.ciclos)}` : ''].filter(Boolean);
+    return p.length ? `${l.atual ? 'Vale' : 'Valeu'} até ${p.join(' ou ')}` : '';
+  }
+  const detalheCum = (l, a, ctx) => [trocaTxt(l.troca), l.inicio ? 'Início da contagem' : esc(l.obs || 'sem referência'), valeuAte(l, a, ctx)].filter(Boolean).join(' · ');
+  const botaoCum = (l, itemId, curto) => !l.id || !l.podeDesfazer ? '' : `<button type="button" class="botao pequeno sutil" data-acao="desfazerCumprimento" data-id="${l.id}" data-item="${itemId}"${l.anterior ? ' data-anterior="1"' : ''} title="${l.anterior ? 'Remover do histórico' : 'Desfazer este registro'}">${ic(l.anterior ? 'lixo' : 'desfazer')}${curto ? `<span class="so-leitor">${l.anterior ? 'Remover' : 'Desfazer'}</span>` : l.anterior ? 'Remover' : 'Desfazer'}</button>`;
+
   async function historico(a) {
     const lans = await D.lancamentos.daAeronave(a.id);
-    const cums = await D.cumprimentos.daAeronave(a.id);
-    const nomeItem = id => atual.itens.find(i => i.id === id)?.nome || 'Item removido';
+    const porItem = new Map();
+    for (const c of await D.cumprimentos.daAeronave(a.id)) porItem.set(c.itemId, (porItem.get(c.itemId) || []).concat(c));
     const ultimoLanc = lans.find(l => l.tsnAntes !== undefined);
-    const ultimosPorItem = new Set();
-    const cumHtml = cums.map(c => {
-      const podeDesfazer = !ultimosPorItem.has(c.itemId); ultimosPorItem.add(c.itemId);
-      return `<li><span class="h-data">${R.fmtData(c.data) || '—'}</span>
-        <span><b>${esc(nomeItem(c.itemId))}</b><br><span class="h-det">${c.tsn !== null && c.tsn !== undefined ? `TSN ${R.fmtH(c.tsn)} · ` : ''}${tem(c.ciclos) ? `CSN ${R.fmtInt(Number(c.ciclos))} · ` : ''}${c.troca ? `troca: N/S ${esc(c.troca.nsAntes || '—')} → ${esc(c.troca.nsDepois || '—')} · ` : ''}${esc(c.obs || 'sem referência')}</span></span>
-        ${podeDesfazer ? `<button type="button" class="botao pequeno sutil" data-acao="desfazerCumprimento" data-id="${c.id}" title="Desfazer este registro">${ic('desfazer')}<span class="so-leitor">Desfazer</span></button>` : '<span></span>'}</li>`;
-    }).join('');
+    const cums = atual.itens.flatMap(it => R.linhaDoTempo(it, porItem.get(it.id) || []).filter(l => !l.inicio).map(l => ({ it, l })))
+      .sort((x, y) => String(y.l.data || '').localeCompare(String(x.l.data || '')) || (x.it.ordem || 0) - (y.it.ordem || 0));
+    const cumHtml = cums.map(({ it, l }) =>
+      `<li><span class="h-data">${R.fmtData(l.data, l.mes) || '—'}</span>
+        <span><button type="button" class="link h-item" data-acao="abrirItem" data-id="${it.id}">${esc(it.nome)}</button><br><span class="h-det">${[tempos(l).slice(3), detalheCum(l, a, atual.ctx)].filter(Boolean).join(' · ')}</span></span>
+        ${botaoCum(l, it.id, true) || '<span></span>'}</li>`).join('');
     const lanHtml = lans.map(l => `<li><span class="h-data">${R.fmtData(l.data)}</span>
         <span><b>+${R.fmtH(l.horas)} h</b> → TSN ${R.fmtH(l.tsnApos)}<br><span class="h-det">${l.pousos ? `${l.pousos} ${l.pousos === 1 ? 'pouso' : 'pousos'}` : ''}${l.pousos && l.obs ? ' · ' : ''}${esc(l.obs || '')}</span></span>
         ${ultimoLanc && l.id === ultimoLanc.id ? `<button type="button" class="botao pequeno sutil" data-acao="desfazerLancamento" title="Desfazer o último lançamento">${ic('desfazer')}<span class="so-leitor">Desfazer</span></button>` : '<span></span>'}</li>`).join('');
     return `<div class="hist-grade">
       <section class="lista-hist"><div class="bloco-tit"><h2>Horas voadas</h2><span>${lans.length} ${lans.length === 1 ? 'lançamento' : 'lançamentos'}</span></div>
         ${lans.length ? `<ol>${lanHtml}</ol>` : `<div class="vazio">Nenhum lançamento ainda. A posição atual veio do cadastro${a.origem ? ` (${esc(a.origem)})` : ''}. Use “Lançar horas” depois de cada voo ou no fechamento do diário de bordo.</div>`}</section>
-      <section class="lista-hist"><div class="bloco-tit"><h2>Cumprimentos registrados</h2><span>${cums.length}</span></div>
-        ${cums.length ? `<ol>${cumHtml}</ol>` : `<div class="vazio">Nenhum cumprimento registrado no sistema ainda. Os dados de “último cumprimento” vieram do MICCA importado.</div>`}</section>
+      <section class="lista-hist"><div class="bloco-tit"><h2>Cumprimentos</h2><span>${cums.length} ${cums.length === 1 ? 'registro' : 'registros'}</span></div>
+        ${cums.length ? `<ol>${cumHtml}</ol>` : `<div class="vazio">Nenhum cumprimento ainda. Abra um item e use “Registrar cumprimento”.</div>`}</section>
     </div>`;
   }
 
@@ -299,7 +309,7 @@
     const ctx = R.contexto(AC.cfg());
     const util = R.utilizacaoDia(a, await D.lancamentos.todos(), ctx.ref);
     const r = R.calcular(it, a, ctx, util.porDia);
-    const hist = await D.cumprimentos.doItem(it.id);
+    const hist = R.linhaDoTempo(it, await D.cumprimentos.doItem(it.id));
     const mapa = a.mapas.find(m => m.id === it.mapa);
     const cap = t => t ? t.charAt(0) + t.slice(1).toLowerCase() : '';
     const local = [a.matricula, mapa?.nome, cap(it.secao), it.grupo].filter(Boolean).map(esc).join(' · ');
@@ -347,10 +357,10 @@
     </dl>`;
 
     const histHtml = hist.length
-      ? `<ol>${hist.map((c, k) => `<li><span><b>${R.fmtData(c.data) || '—'}</b>${c.tsn !== null && c.tsn !== undefined ? ` · TSN ${R.fmtH(c.tsn)}` : ''}${tem(c.ciclos) ? ` · CSN ${R.fmtInt(Number(c.ciclos))}` : ''}<br><span class="motivo">${c.troca ? `Troca: N/S ${esc(c.troca.nsAntes || '—')} → ${esc(c.troca.nsDepois || '—')}. ` : ''}${esc(c.obs || 'sem referência')}</span></span>${k === 0 ? `<button type="button" class="botao pequeno sutil" data-acao="desfazerCumprimento" data-id="${c.id}">${ic('desfazer')}Desfazer</button>` : ''}</li>`).join('')}</ol>`
-      : `<p class="vazio">Nenhum cumprimento registrado no sistema. ${it.efetuadoData || tem(it.efetuadoTsn) || tem(it.efetuadoCiclos) ? 'O último cumprimento acima veio da planilha importada.' : ''}</p>`;
+      ? `<ol>${hist.map(l => `<li><span><b>${R.fmtData(l.data, l.mes) || 'Sem data'}</b>${tempos(l)}${l.atual ? ' <span class="selo-ficticia">Atual</span>' : ''}<br><span class="motivo">${detalheCum(l, a, ctx)}</span></span>${botaoCum(l, it.id)}</li>`).join('')}</ol>`
+      : '<p class="vazio">Nenhum cumprimento registrado ainda.</p>';
 
-    const podeCumprir = sit !== 'nota';
+    const podeCumprir = ['vencido', 'atencao', 'ok', 'semregistro'].includes(sit);
     U.abrirFolha(`<div class="dlg-caixa">
       <header class="dlg-cab"><div><div class="folha-local">${local}</div><h2 id="dlg-tit">${esc(it.nome)}</h2>
         ${refs(it) ? `<div class="pnns">${refs(it)}</div>` : ''}</div>
@@ -358,12 +368,12 @@
       <div class="dlg-corpo">
         <div class="resumo-venc">${U.etiqueta(sit) || ''}<p>${frase}</p>${['vencido', 'atencao', 'ok'].includes(sit) ? U.medidor(r) : ''}</div>
         ${ficha}
-        <section class="hist-item"><h3>Histórico de cumprimentos</h3>${histHtml}</section>
+        <section class="hist-item"><div class="hist-cab"><h3>Histórico de cumprimentos</h3>${podeCumprir && hist.length ? `<button type="button" class="botao pequeno" data-acao="cumprimento" data-id="${it.id}" data-anterior="1">${ic('mais')}Registrar anterior</button>` : ''}</div>${histHtml}</section>
       </div>
       <footer class="dlg-rodape">
         <button type="button" class="botao perigo esq" data-acao="excluirItem" data-id="${it.id}">${ic('lixo')}Excluir</button>
         <button type="button" class="botao" data-acao="editarItem" data-id="${it.id}">${ic('lapis')}Editar</button>
-        ${podeCumprir && ['vencido', 'atencao', 'ok', 'semregistro'].includes(sit) ? `<button type="button" class="botao primario" data-acao="cumprimento" data-id="${it.id}">${ic('chave')}Registrar cumprimento</button>` : ''}
+        ${podeCumprir ? `<button type="button" class="botao primario" data-acao="cumprimento" data-id="${it.id}">${ic('chave')}Registrar cumprimento</button>` : ''}
       </footer></div>`);
   }
 

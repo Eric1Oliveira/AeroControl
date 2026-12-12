@@ -266,9 +266,84 @@
     return (a.diasEquiv ?? Infinity) - (b.diasEquiv ?? Infinity);
   }
 
+  /* ---------- histórico de cumprimentos ----------
+     O item guarda só o último cumprimento (é ele que dá o vencimento). Os demais ficam no histórico. */
+  const dif = (x, y) => !vazioN(x) && !vazioN(y) && Math.abs(Number(x) - Number(y)) > 0.05;
+  const ultimoDe = it => ({ data: it.efetuadoData || null, tsn: vazioN(it.efetuadoTsn) ? null : Number(it.efetuadoTsn), ciclos: vazioN(it.efetuadoCiclos) ? null : Number(it.efetuadoCiclos) });
+  const temUltimo = it => { const u = ultimoDe(it); return !!u.data || u.tsn !== null || u.ciclos !== null; };
+  const mesmoCumprimento = (a, b) => (a.data || '') === (b.data || '') && !dif(a.tsn, b.tsn) && !dif(a.ciclos, b.ciclos);
+  /* veio antes do último cumprimento do item? Então entra só no histórico e o vencimento não muda.
+     pedido = a pessoa escolheu "Registrar anterior" (decide quando a data não resolve).
+     Horas e ciclos só desempatam na célula: no motor o contador recomeça quando ele é trocado. */
+  function ehAnterior(it, c, pedido) {
+    if (!temUltimo(it)) return false;
+    const u = ultimoDe(it);
+    if (u.data && c.data) {
+      const n = it.efetuadoMes ? 7 : 10, novo = c.data.slice(0, n), atual = u.data.slice(0, n);
+      if (novo !== atual) return novo < atual;
+    }
+    if (!it.base) {
+      if (dif(c.tsn, u.tsn)) return Number(c.tsn) < u.tsn;
+      if (dif(c.ciclos, u.ciclos)) return Number(c.ciclos) < u.ciclos;
+    }
+    return !!pedido;
+  }
+  /* intervalo que vale depois do 1º cumprimento: o recorrente, quando o item ainda está no limite inicial */
+  function limitesRepetitivos(it) {
+    const rec = it.extra && it.extra.recorrente;
+    return rec ? Object.assign({}, it, rec.horas ? { tboHoras: rec.horas } : {}, rec.ciclos ? { tboCiclos: rec.ciclos } : {}) : it;
+  }
+  /* todos os cumprimentos conhecidos de um item, do mais novo ao mais antigo: o atual, os registrados e os que
+     estavam no cadastro (planilha) quando o primeiro registro foi feito. "limites" = intervalo que valia em cada um */
+  function linhaDoTempo(it, registros) {
+    const ordem = registros.slice().sort((a, b) => String(a.criadoEm).localeCompare(String(b.criadoEm)));
+    const comAntes = ordem.filter(c => c.antes);
+    const hoje = limitesRepetitivos(it);
+    const linhas = ordem.map(c => {
+      const k = comAntes.indexOf(c);
+      return { id: c.id, data: c.data || null, tsn: c.tsn ?? null, ciclos: vazioN(c.ciclos) ? null : Number(c.ciclos), obs: c.obs, troca: c.troca, criadoEm: c.criadoEm,
+        anterior: k < 0, podeDesfazer: k < 0 || k === comAntes.length - 1, limites: k < 0 ? hoje : k + 1 < comAntes.length ? comAntes[k + 1].antes : it };
+    });
+    for (const est of [it].concat(comAntes.map(c => c.antes))) {
+      if (!temUltimo(est)) continue;
+      const u = ultimoDe(est);
+      if (linhas.some(l => mesmoCumprimento(l, u))) continue;
+      linhas.push(Object.assign(u, { id: null, cadastro: true, mes: !!est.efetuadoMes, obs: est.obs, limites: est, criadoEm: '',
+        inicio: (u.tsn === 0 || u.ciclos === 0) && !(u.tsn > 0) && !(u.ciclos > 0) }));   // "0 h" = começo da contagem, não um serviço feito
+    }
+    const doItem = temUltimo(it) && linhas.find(l => mesmoCumprimento(l, ultimoDe(it)));
+    if (doItem) doItem.atual = true;
+    return linhas.sort((a, b) => (b.atual ? 1 : 0) - (a.atual ? 1 : 0) || String(b.data || '').localeCompare(String(a.data || '')) || (b.tsn ?? -1) - (a.tsn ?? -1) || (b.ciclos ?? -1) - (a.ciclos ?? -1));
+  }
+  /* até quando valeu cada cumprimento (data, horas e/ou ciclos) */
+  function validadeDe(l, aeronave, ctx) {
+    const r = calcular(Object.assign({}, l.limites, { situacao: 'controlado', efetuadoData: l.data, efetuadoTsn: l.tsn, efetuadoCiclos: l.ciclos, validade: l.atual ? l.limites.validade : null }), aeronave, ctx, 0);
+    return { data: r.vencData, tsn: r.vencTsn, ciclos: r.vencCiclos };
+  }
+  /* registro fora de ordem na célula: data mais antiga com TSN/ciclos maiores que os de um cumprimento mais novo (ou o contrário) */
+  function foraDeOrdem(it, linhas, c) {
+    if (it.base || !c.data) return null;
+    for (const l of linhas) {
+      if (!l.data || l.data === c.data) continue;
+      const s = l.data > c.data ? 1 : -1;
+      if (dif(c.tsn, l.tsn) && (c.tsn - l.tsn) * s > 0) return { linha: l, campo: 'tsn' };
+      if (dif(c.ciclos, l.ciclos) && (c.ciclos - l.ciclos) * s > 0) return { linha: l, campo: 'ciclos' };
+    }
+    return null;
+  }
+  /* a planilha trouxe um cumprimento mais novo: devolve o antigo, que precisa ir para o histórico (ou null) */
+  function cumprimentoSubstituido(antigo, novo, registros) {
+    if (!temUltimo(antigo) || !temUltimo(novo)) return null;
+    const u = ultimoDe(antigo);
+    if (mesmoCumprimento(u, ultimoDe(novo)) || !ehAnterior(novo, u)) return null;
+    const l = linhaDoTempo(antigo, registros).find(x => x.atual);
+    return l.cadastro && !l.inicio ? Object.assign(u, { itemId: antigo.id, aeronaveId: antigo.aeronaveId, obs: [antigo.obs, antigo.efetuadoMes ? 'dia não informado' : ''].filter(Boolean).join(' · ') }) : null;
+  }
+
   AC.regras = {
     hojeISO, diffDias, somaDias, somaMeses, somaIntervalo, lerIntervalo, intervaloTxt, intervaloEmDias,
     fmtData, fmtH, fmtInt, lerNumero, prazoHumano, SITUACOES, contexto, utilizacaoDia, calcular,
-    resumoAeronave, porUrgencia, componente, contador, nomeBase
+    resumoAeronave, porUrgencia, componente, contador, nomeBase,
+    temUltimo, ehAnterior, limitesRepetitivos, linhaDoTempo, validadeDe, foraDeOrdem, mesmoCumprimento, cumprimentoSubstituido
   };
 })(typeof window !== 'undefined' ? window : globalThis);

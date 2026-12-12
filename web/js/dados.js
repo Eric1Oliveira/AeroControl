@@ -261,6 +261,21 @@
       trocar(db.itens, doBanco('itens', r.item));
       return clone(c);
     },
+    /* cumprimentos antigos: entram só no histórico (sem "antes") e o item não muda */
+    async registrarAnteriores(lista) {
+      if (!lista.length) return [];
+      const r = await chamar('/rest/v1/cumprimentos', { metodo: 'POST', cab: { Prefer: 'return=representation' },
+        corpo: lista.map(c => paraBanco('cumprimentos', { id: novoId(), itemId: c.itemId, aeronaveId: c.aeronaveId, data: c.data, tsn: c.tsn, ciclos: c.ciclos, obs: c.obs || '', troca: c.troca || null, antes: null })) });
+      const novos = r.map(x => doBanco('cumprimentos', x));
+      db.cumprimentos.push(...novos);
+      return novos.map(x => x.id);
+    },
+    /* tira registros do histórico sem mexer nos itens (desfazer da importação) */
+    async removerAnteriores(ids) {
+      for (let i = 0; i < ids.length; i += 100) await chamar(`/rest/v1/cumprimentos?id=in.(${ids.slice(i, i + 100).join(',')})`, { metodo: 'DELETE' });
+      const fora = new Set(ids);
+      db.cumprimentos = db.cumprimentos.filter(x => !fora.has(x.id));
+    },
     async desfazer(id) {
       const it = await rpc('desfazer_cumprimento', { p_id: id });
       const c = db.cumprimentos.find(x => x.id === id);

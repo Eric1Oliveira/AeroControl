@@ -108,26 +108,28 @@
     const usaTsn = temHoras(it) || (it.tsnBase !== null && it.tsnBase !== undefined) || (tem(it.efetuadoTsn) && !usaCiclos(it));
     const cont = R.contador(a, it.base), de = esc(doContador(a, it));
     const componente = !!(it.pn || it.ns || it.tsoNovo);
+    const ant = !!el.dataset.anterior;   // aberto por "Registrar anterior": campos em branco e botão para lançar vários
     U.abrirDialogo(U.moldura({
-      titulo: 'Registrar cumprimento', sub: esc(it.nome),
+      titulo: ant ? 'Registrar cumprimento anterior' : 'Registrar cumprimento', sub: esc(it.nome),
       form: 'cumprimento', previa: 'cumprimento',
-      corpo: `<input type="hidden" name="id" value="${it.id}"><div class="form-grade">
-        ${campo('Data do cumprimento', `<input id="cu-data" name="data" type="date" value="${ctx.ref}" max="${ctx.ref}" required>`, 'meia')}
-        ${usaTsn ? campo(`TSN ${de} no cumprimento`, `<input id="cu-tsn" name="tsn" inputmode="decimal" value="${R.fmtH(cont.h)}">`, 'meia', cont.h !== null ? `TSN atual: ${R.fmtH(cont.h)} h` : 'TSN não informado no cadastro da aeronave.') : ''}
-        ${usaCiclos(it) ? campo(`Ciclos ${de} no cumprimento`, `<input id="cu-cic" name="ciclos" inputmode="numeric" value="${cont.c !== null ? cont.c : ''}">`, 'meia', cont.c !== null ? `CSN atual: ${R.fmtInt(cont.c)}` : 'Ciclos não informados no cadastro da aeronave.') : ''}
-        ${campo('Referência (vai para a coluna OBS)', `<textarea id="cu-obs" name="obs" rows="2" placeholder="Oficina, COM/ANAC, caderneta e página. Ex.: AMÉRICA DO SUL, COM 199903-03/ANAC (Cad. Cel. # 02, pág. 077)"></textarea>`, 'c6')}
+      corpo: `<input type="hidden" name="id" value="${it.id}"><input type="hidden" name="anterior" value="${ant ? '1' : ''}"><div class="form-grade">
+        ${campo('Data do cumprimento', `<input id="cu-data" name="data" type="date" value="${ant ? '' : ctx.ref}" max="${ctx.ref}" required>`, 'meia')}
+        ${usaTsn ? campo(`TSN ${de} no cumprimento`, `<input id="cu-tsn" name="tsn" inputmode="decimal" value="${ant ? '' : R.fmtH(cont.h)}">`, 'meia', ant ? 'O TSN daquele dia, como está na caderneta.' : cont.h !== null ? `TSN atual: ${R.fmtH(cont.h)} h` : 'TSN não informado no cadastro da aeronave.') : ''}
+        ${usaCiclos(it) ? campo(`Ciclos ${de} no cumprimento`, `<input id="cu-cic" name="ciclos" inputmode="numeric" value="${!ant && cont.c !== null ? cont.c : ''}">`, 'meia', ant ? 'Os ciclos (pousos) daquele dia.' : cont.c !== null ? `CSN atual: ${R.fmtInt(cont.c)}` : 'Ciclos não informados no cadastro da aeronave.') : ''}
+        ${campo(ant ? 'Referência' : 'Referência (vai para a coluna OBS)', `<textarea id="cu-obs" name="obs" rows="2" placeholder="Oficina, COM/ANAC, caderneta e página. Ex.: AMÉRICA DO SUL, COM 199903-03/ANAC (Cad. Cel. # 02, pág. 077)"></textarea>`, 'c6')}
         ${componente ? `<label class="alternar" style="grid-column:1/-1"><input type="checkbox" name="troca">Houve troca do componente (novo P/N ou N/S)</label>
         <div id="cu-troca" class="form-grade" style="grid-column:1/-1" hidden>
           ${campo('P/N instalado', `<input id="cu-pn" name="pn" value="${esc(it.pn)}">`, 'meia')}
           ${campo('N/S instalado', `<input id="cu-ns" name="ns" value="">`, 'meia')}
-          ${campo('TSN do componente instalado', `<input id="cu-tsnc" name="tsnc" inputmode="decimal" value="0,0">`, 'meia', 'Zero para componente novo. IGN se for desconhecido.')}
-          <label class="alternar meia" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="novo" checked>Componente novo (TSO = NOVO)</label>
+          ${campo('TSN do componente instalado', `<input id="cu-tsnc" name="tsnc" inputmode="decimal" value="0,0">`, 'meia', 'Zero para componente novo. IGN se for desconhecido.', 'cu-tsnc-c')}
+          <label class="alternar meia" id="cu-novo-c" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="novo" checked>Componente novo (TSO = NOVO)</label>
         </div>` : ''}
         <div class="previa" id="cu-previa" aria-live="polite"></div>
       </div>`,
-      rodape: `<button type="button" class="botao" data-acao="fecharDialogo">Cancelar</button><button type="submit" class="botao primario">${ic('chave')}Registrar cumprimento</button>`
+      rodape: `<button type="button" class="botao" data-acao="fecharDialogo">${ant ? 'Fechar' : 'Cancelar'}</button>${ant ? '<button type="button" class="botao" data-acao="cumprimentoOutro">Salvar e lançar outro</button>' : ''}<button type="submit" class="botao primario">${ic('chave')}${ant ? 'Salvar' : 'Registrar cumprimento'}</button>`
     }));
   }
+  function cumprimentoOutro(el) { const f = el.closest('form'); f.dataset.outro = '1'; f.requestSubmit(); }
   async function montarCumprimento(f) {
     const it = await D.itens.obter(val(f, 'id'));
     const a = await D.aeronaves.obter(it.aeronaveId);
@@ -136,6 +138,7 @@
     const cic = f.elements.ciclos ? R.lerNumero(val(f, 'ciclos')) : null;
     const ciclos = cic === null ? null : Math.round(cic);
     const troca = marcado(f, 'troca');
+    const anterior = !!data && R.ehAnterior(it, { data, tsn, ciclos }, !!val(f, 'anterior'));
     const campos = { efetuadoData: data, efetuadoMes: false, obs: val(f, 'obs') };
     if (f.elements.tsn) campos.efetuadoTsn = tsn;
     if (f.elements.ciclos) campos.efetuadoCiclos = ciclos;
@@ -159,28 +162,62 @@
       else campos.tsnBase = Math.round((it.tsnBase + (tsn - (it.efetuadoTsn ?? tsn))) * 10) / 10;
       if (!it.tsoNovo) campos.tsoNovo = false;
     }
-    return { it, a, data, tsn, ciclos, troca, campos, rec };
+    return { it, a, data, tsn, ciclos, troca, campos, rec, anterior };
   }
+  const textoVence = v => [v.data ? `<b>${R.fmtData(v.data)}</b>` : '', v.tsn !== null ? `<b>${R.fmtH(v.tsn)} h</b>` : '', v.ciclos !== null ? `<b>${R.fmtInt(v.ciclos)} ciclos</b>` : ''].filter(Boolean).join(' ou ');
   AC.previas.cumprimento = async f => {
     const t = document.getElementById('cu-troca');
     if (t) t.hidden = !marcado(f, 'troca');
-    const { it, a, campos, rec } = await montarCumprimento(f);
+    /* data antiga com o TSN de hoje ainda no campo: o valor sugerido não serve, sai (e volta se a data voltar) */
+    const sugeridos = [f.elements.tsn, f.elements.ciclos].filter(c => c && c.defaultValue);
+    const velha = R.ehAnterior(await D.itens.obter(val(f, 'id')), { data: val(f, 'data') });
+    sugeridos.forEach(c => {
+      if (velha && c.value === c.defaultValue) { c.value = ''; c.dataset.limpo = '1'; }
+      else if (!velha && c.dataset.limpo) { if (!c.value) c.value = c.defaultValue; delete c.dataset.limpo; }
+    });
+    const { it, a, data, tsn, ciclos, campos, rec, anterior } = await montarCumprimento(f);
     const box = document.getElementById('cu-previa');
-    if (!campos.efetuadoData) { box.textContent = 'Informe a data do cumprimento.'; return; }
+    ['cu-tsnc-c', 'cu-novo-c'].forEach(id => { const c = document.getElementById(id); if (c) c.hidden = anterior; });   // tempos do componente só valem para o que está instalado hoje
+    if (!data) { box.innerHTML = f.dataset.salvo ? `Salvo no histórico: ${f.dataset.salvo}. Informe o próximo.` : 'Informe a data do cumprimento.'; return; }
+    if (anterior) {
+      const linhas = R.linhaDoTempo(it, await D.cumprimentos.doItem(it.id)), ult = linhas.find(l => l.atual), fora = R.foraDeOrdem(it, linhas, { data, tsn, ciclos });
+      const vence = textoVence(R.validadeDe({ data, tsn, ciclos, limites: R.limitesRepetitivos(it) }, a, ctxAtual()));
+      box.innerHTML = `Anterior ao último cumprimento${ult && ult.data ? ` (${R.fmtData(ult.data, ult.mes)})` : ''}: entra só no histórico, o vencimento atual não muda.` +
+        (vence ? `<br>Valeu até ${vence}.` : '') +
+        (fora ? `<br><b>Confira:</b> em ${R.fmtData(fora.linha.data)} o item já tinha ${fora.campo === 'tsn' ? `TSN ${R.fmtH(fora.linha.tsn)}` : `${R.fmtInt(fora.linha.ciclos)} ciclos`}.` : '');
+      return;
+    }
     const novo = Object.assign({}, it, campos, { validade: it.validade });
     const ctx = ctxAtual();
     const r = R.calcular(novo, a, ctx, R.utilizacaoDia(a, await D.lancamentos.todos(), ctx.ref).porDia);
     const de = esc(doContador(a, it));
     const partes = [r.vencData ? `<b>${R.fmtData(r.vencData)}</b>` : '', r.vencTsn !== null ? `<b>${R.fmtH(r.vencTsn)} h</b> ${de}` : '', r.vencCiclos !== null ? `<b>${R.fmtInt(r.vencCiclos)} ciclos</b> ${de}` : ''].filter(Boolean);
-    box.innerHTML = (partes.length ? `Próximo vencimento: ${partes.join(' ou ')}${partes.length > 1 ? ', o que ocorrer primeiro' : ''}.` : 'Este item não tem limite de horas, ciclos nem data para calcular o próximo vencimento.') +
+    box.innerHTML = (val(f, 'anterior') ? 'Mais novo que o último cumprimento: <b>passa a ser o atual</b>.<br>' : '') + (partes.length ? `Próximo vencimento: ${partes.join(' ou ')}${partes.length > 1 ? ', o que ocorrer primeiro' : ''}.` : 'Este item não tem limite de horas, ciclos nem data para calcular o próximo vencimento.') +
       (rec ? `<br>Limite inicial cumprido: daqui em diante o item vence a cada <b>${intervaloRec(rec)}</b>.` : '');
   };
   AC.forms.cumprimento = async f => {
-    const { it, a, data, tsn, ciclos, troca, campos } = await montarCumprimento(f);
+    const outro = !!f.dataset.outro; delete f.dataset.outro;
+    const { it, a, data, tsn, ciclos, troca, campos, anterior } = await montarCumprimento(f);
     const ctx = ctxAtual();
     const cont = R.contador(a, it.base), de = doContador(a, it);
     if (!data) throw new Error('Informe a data do cumprimento.');
     if (data > ctx.ref) throw new Error(`A data não pode ser depois de ${R.fmtData(ctx.ref)} (data de referência atual).`);
+    if (anterior) {
+      if (f.elements.tsn && val(f, 'tsn') && tsn === null) throw new Error(`TSN inválido: "${val(f, 'tsn')}". Use números como 1574,9.`);
+      if (!it.base && tsn !== null && cont.h !== null && tsn > cont.h + 0.05) throw new Error(`O TSN informado (${R.fmtH(tsn)}) é maior que o TSN atual da célula (${R.fmtH(cont.h)}).`);
+      if (!it.base && ciclos !== null && cont.c !== null && ciclos > cont.c) throw new Error(`Os ciclos informados (${R.fmtInt(ciclos)}) passam dos ciclos atuais da célula (${R.fmtInt(cont.c)}).`);
+      if ((await D.cumprimentos.doItem(it.id)).some(c => R.mesmoCumprimento(c, { data, tsn, ciclos }))) throw new Error(`O cumprimento de ${R.fmtData(data)} já está no histórico deste item.`);
+      await D.cumprimentos.registrarAnteriores([{ itemId: it.id, aeronaveId: it.aeronaveId, data, tsn, ciclos, obs: campos.obs, troca: troca ? { pnAntes: '', nsAntes: '', pnDepois: campos.pn, nsDepois: campos.ns } : null }]);
+      if (document.getElementById('folha').open) await AC.acoes.abrirItem({ dataset: { id: it.id } });
+      if (outro) {
+        f.dataset.salvo = R.fmtData(data);
+        ['data', 'tsn', 'ciclos'].forEach(n => { if (f.elements[n]) f.elements[n].value = ''; });
+        if (f.elements.troca) f.elements.troca.checked = false;
+        f.querySelector('.erro-form')?.remove(); AC.previas.cumprimento(f); f.elements.data.focus();
+      } else { U.fecharDialogo(); U.aviso(`Cumprimento de ${R.fmtData(data)} salvo no histórico.`); }
+      await AC.redesenhar();
+      return;
+    }
     if (f.elements.tsn) {
       if (tsn === null) throw new Error(`Informe o TSN ${de} no cumprimento.`);
       if (cont.h !== null && tsn > cont.h + 0.05) throw new Error(`O TSN informado (${R.fmtH(tsn)}) é maior que o TSN atual ${de} (${R.fmtH(cont.h)}). Lance as horas primeiro.`);
@@ -195,10 +232,13 @@
     await AC.redesenhar();
   };
   async function desfazerCumprimento(el) {
-    const ok = await U.confirmar({ titulo: 'Desfazer este cumprimento?', texto: 'O item volta a ter o último cumprimento anterior a este registro.', botao: 'Desfazer' });
+    const ant = !!el.dataset.anterior;
+    const ok = await U.confirmar(ant ? { titulo: 'Remover do histórico?', texto: 'O registro sai do histórico. O vencimento atual do item não muda.', botao: 'Remover', perigo: true }
+      : { titulo: 'Desfazer este cumprimento?', texto: 'O item volta a ter o último cumprimento anterior a este registro.', botao: 'Desfazer' });
     if (!ok) return;
     await D.cumprimentos.desfazer(el.dataset.id);
-    U.fecharFolha(); U.aviso('Cumprimento desfeito.');
+    if (ant && document.getElementById('folha').open) await AC.acoes.abrirItem({ dataset: { id: el.dataset.item } }); else U.fecharFolha();
+    U.aviso(ant ? 'Cumprimento removido do histórico.' : 'Cumprimento desfeito.');
     await AC.redesenhar();
   }
   async function desfazerLancamento() {
@@ -248,7 +288,7 @@
         ${campoIntervalo('tlv', 'TLV data', it.tlvData)}
         ${campo('Validade fixa (opcional)', `<input id="it-val" name="validade" type="date" value="${it.validade || ''}">`, 'meia lim', 'Para baterias, extintores, seguros: a data impressa.')}
         <div class="sep-form" data-grupo-lim>Último cumprimento</div>
-        ${campo('Data', `<input id="it-ed" name="efetuadoData" type="date" value="${it.efetuadoData || ''}" max="${ctx.ref}">`, 'c2 lim')}
+        ${campo('Data', `<input id="it-ed" name="efetuadoData" type="date" value="${it.efetuadoData || ''}" max="${ctx.ref}">`, 'c2 lim', novo ? '' : 'Aqui é só correção. Serviço feito entra em “Registrar cumprimento”, para ficar no histórico.')}
         ${campo('TSN do contador', `<input id="it-et" name="efetuadoTsn" inputmode="decimal" value="${R.fmtH(it.efetuadoTsn)}" placeholder="—">`, 'c2 lim', 'Célula ou motor, conforme o campo acima.')}
         ${campo('Ciclos do contador', `<input id="it-ec" name="efetuadoCiclos" inputmode="numeric" value="${tem(it.efetuadoCiclos) ? it.efetuadoCiclos : ''}" placeholder="—">`, 'c2 lim')}
         ${campo('TSN do componente hoje', `<input id="it-tsnc" name="tsnc" value="${esc(tsnHoje)}" placeholder="N/A">`, 'meia lim', 'Número, IGN (ignorado) ou vazio (N/A).')}
@@ -790,7 +830,11 @@
     if (faltam.length) throw new Error(`Informe o TSN da célula e a data da posição de ${juntar(faltam.map(x => x.matricula))} (quadro Aeronaves, no alto).`);
     const ordem = {}, chaveOrdem = i => `${i.aeronaveId}|${i.mapa}`;
     imp.existentes.forEach(i => { ordem[chaveOrdem(i)] = Math.max(ordem[chaveOrdem(i)] || 0, i.ordem || 0); });
-    const novos = [], atualizados = [], antes = [];
+    const novos = [], atualizados = [], antes = [], saem = [];   // saem = cumprimentos que a planilha substituiu por um mais novo: vão para o histórico
+    for (const l of escolhidas) {
+      const c = l.status !== 'novo' && R.cumprimentoSubstituido(l.antes, l.it, await D.cumprimentos.doItem(l.antes.id));
+      if (c) saem.push(c);
+    }
     escolhidas.forEach(l => {
       if (l.status === 'novo') { const k = chaveOrdem(l.it); ordem[k] = (ordem[k] || 0) + 10; novos.push(Object.assign({}, l.it, { id: D.novoId(), ordem: ordem[k] })); }
       else { atualizados.push(l.it); antes.push(l.antes); }
@@ -805,7 +849,9 @@
       ctm = { depois, antes: agora };
       await D.aeronaves.salvar(depois);
     }              // mapas novos (ex.: ADs), dados vazios de motores/hélices e a aba Programa
-    await D.itens.trocar([], novos.concat(atualizados));
+    const guardados = await D.cumprimentos.registrarAnteriores(saem);
+    try { await D.itens.trocar([], novos.concat(atualizados)); }
+    catch (e) { await D.cumprimentos.removerAnteriores(guardados).catch(() => {}); throw e; }
     const idsNovas = new Set(novas.map(x => x.id));
     const titulo = imp.frota ? 'Frota' : imp.a.matricula;
     imp = null;
@@ -815,6 +861,7 @@
       for (const x of novas) await D.aeronaves.excluir(x.id);   // os itens delas saem junto
       if (ctm) await D.aeronaves.salvar(ctm.antes);
       await D.itens.trocar(novos.filter(i => !idsNovas.has(i.aeronaveId)).map(i => i.id), antes);
+      await D.cumprimentos.removerAnteriores(guardados);
       U.aviso('Importação desfeita.'); await AC.redesenhar();
     } } });
     await AC.redesenhar();
@@ -879,7 +926,7 @@
   };
 
   Object.assign(AC.acoes, {
-    lancarHoras, cumprimento, desfazerCumprimento, desfazerLancamento,
+    lancarHoras, cumprimento, cumprimentoOutro, desfazerCumprimento, desfazerLancamento,
     novoItem, editarItem, excluirItem,
     novaAeronave: async el => formAeronave({ utilMensal: 20, tsn: 0 }, el && el.dataset ? el.dataset.copiar : ''),
     editarAeronave: async el => formAeronave(await D.aeronaves.obter(el.dataset.id)),

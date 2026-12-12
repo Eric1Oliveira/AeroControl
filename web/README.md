@@ -38,6 +38,7 @@ Na aeronave: menu **⋯ › Importar planilha**. Aceita **Excel (.xlsx)** e CSV;
   na mesma planilha ou são digitados na conferência — sem TSN e data, não aplica. Na conferência dá para filtrar por aeronave.
 - Mesmo item = mesmo mapa + P/N + N/S + nome (uma peça pode ter várias linhas de controle, ex. Magneto e Magneto (inspeção)).
   Item que já existe mantém o histórico, e célula vazia na planilha não apaga o que está cadastrado.
+  Se a planilha traz um cumprimento mais novo, o que ela substitui vai para o histórico.
 
 ## Estrutura
 
@@ -58,6 +59,8 @@ Na aeronave: menu **⋯ › Importar planilha**. Aceita **Excel (.xlsx)** e CSV;
 
 ## Regras de cálculo
 
+- O item guarda só o último cumprimento (é ele que dá o vencimento); os demais ficam no histórico do item e na aba Histórico.
+- Cumprimento com data mais antiga que o último entra só no histórico, sem mexer no vencimento (gravado sem o campo `antes`).
 - Vencimento por horas = TSN da célula no cumprimento + menor limite em horas (TBO/TLV).
 - Vencimento por data = data do cumprimento + menor intervalo (d/m/a), ou validade fixa.
 - Disponível = vencimento − TSN atual / vencimento − data de referência.
